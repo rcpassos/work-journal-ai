@@ -2,7 +2,7 @@
 
 What changed in each released version, newest first. Every `vX.Y.Z` section here is published verbatim as that release's notes, so each bullet is a plain sentence, with no Markdown emphasis. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing).
 
-## Unreleased
+## 0.22.0 — 2026-12-26
 
 - Work Journal is now one screen with one line for everything: type what you did, or start with [] for something to do.
 - Entries can be spoken, in Portuguese or English: press Ctrl+Shift+Cmd+K, speak, and stop.
@@ -12,6 +12,7 @@ What changed in each released version, newest first. Every `vX.Y.Z` section here
 - One click copies a standup, or a day, week or month.
 - Your notes and tasks carry over, and nothing is changed about how they are stored.
 - Gone are commits and calendar meetings as notes, AI summaries, Markdown export, onboarding, and the settings window. The task and View Tasks hotkeys are gone too.
+- The app has a new identifier, com.rafaelpassos.work-journal. Your journal, backups and hotkeys move to its folder the first time it opens, and macOS may ask again to allow notifications.
 
 ## 0.21.0 — 2026-10-31
 
