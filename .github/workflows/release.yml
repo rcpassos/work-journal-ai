@@ -112,15 +112,13 @@ jobs:
 
             ---
 
-            Already running a Work Journal with **Settings › Updates**? Check for updates there — no download and no terminal.
+            Already have Work Journal? Choose **Check for Updates…** in its menu.
 
-            Installing for the first time: download the DMG, drag **Work Journal** to Applications, then clear the quarantine attribute macOS attached to it:
+            Installing for the first time (Apple Silicon only):
 
             ```
-            xattr -dr com.apple.quarantine "/Applications/Work Journal.app"
+            curl -fsSL https://raw.githubusercontent.com/rcpassos/work-journal-ai/main/install.sh | bash
             ```
-
-            This build is ad-hoc signed and unnotarized — without that step macOS reports the app as damaged. Apple Silicon only.
 
       # `latest.json`'s notes are what an updating app shows before it installs
       # anything, and tauri-action fills them with the release body — which

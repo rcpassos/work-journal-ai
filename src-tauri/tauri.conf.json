@@ -10,10 +10,19 @@
     "beforeBuildCommand": "pnpm build"
   },
   "app": {
-    "windows": [],
-    "macOSPrivateApi": true,
+    "windows": [
+      {
+        "label": "main",
+        "title": "Work Journal",
+        "width": 620,
+        "height": 720,
+        "minWidth": 440,
+        "minHeight": 360,
+        "visible": false
+      }
+    ],
     "security": {
-      "csp": null
+      "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost"
     }
   },
   "bundle": {
@@ -29,10 +38,7 @@
       "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.ico"
-    ],
-    "android": {
-      "debugApplicationIdSuffix": ".debug"
-    }
+    ]
   },
   "plugins": {
     "sql": {
@@ -45,6 +51,13 @@
       "endpoints": [
         "https://github.com/rcpassos/work-journal-ai/releases/latest/download/latest.json"
       ]
+    },
+    "deep-link": {
+      "desktop": {
+        "schemes": [
+          "workjournal"
+        ]
+      }
     }
   }
 }

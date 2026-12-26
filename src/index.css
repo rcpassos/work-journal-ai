@@ -1,175 +1,34 @@
-@import "tailwindcss";
-@import "tw-animate-css";
-@import "./shadcn-tailwind.css";
-@import "@fontsource-variable/inter";
+@import 'tailwindcss';
 
-@custom-variant dark (&:is(.dark *));
-
-@theme inline {
-  --font-heading: var(--font-sans);
-  --font-sans: 'Inter Variable', sans-serif;
-  --color-sidebar-ring: var(--sidebar-ring);
-  --color-sidebar-border: var(--sidebar-border);
-  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
-  --color-sidebar-accent: var(--sidebar-accent);
-  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
-  --color-sidebar-primary: var(--sidebar-primary);
-  --color-sidebar-foreground: var(--sidebar-foreground);
-  --color-sidebar: var(--sidebar);
-  --color-ring: var(--ring);
-  --color-input: var(--input);
-  --color-border: var(--border);
-  --color-destructive: var(--destructive);
-  --color-accent-foreground: var(--accent-foreground);
-  --color-accent: var(--accent);
-  --color-muted-foreground: var(--muted-foreground);
-  --color-muted: var(--muted);
-  --color-secondary-foreground: var(--secondary-foreground);
-  --color-secondary: var(--secondary);
-  --color-primary-foreground: var(--primary-foreground);
-  --color-primary: var(--primary);
-  --color-popover-foreground: var(--popover-foreground);
-  --color-popover: var(--popover);
-  --color-card-foreground: var(--card-foreground);
-  --color-card: var(--card);
-  --color-foreground: var(--foreground);
-  --color-background: var(--background);
-  --radius-sm: calc(var(--radius) * 0.6);
-  --radius-md: calc(var(--radius) * 0.8);
-  --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) * 1.4);
-  --radius-2xl: calc(var(--radius) * 1.8);
-  --radius-3xl: calc(var(--radius) * 2.2);
-  --radius-4xl: calc(var(--radius) * 2.6);
-}
-
-/*
- * One palette, taken from the mark: a warm neutral ramp at hue 78 — the hue of
- * the logo's ink #1c1a17 and paper #ece8e2 — and the logo's amber #e0913a as
- * the single accent. See docs/adr/0042-the-app-is-coloured-after-its-own-mark.md.
- */
-:root {
-  --background: oklch(0.993 0.002 78);
-  --foreground: oklch(0.19 0.008 78);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.19 0.008 78);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.19 0.008 78);
-  --primary: oklch(0.72 0.138 65);
-  --primary-foreground: oklch(0.19 0.008 78);
-  --secondary: oklch(0.965 0.006 78);
-  --secondary-foreground: oklch(0.24 0.008 78);
-  --muted: oklch(0.965 0.006 78);
-  --muted-foreground: oklch(0.53 0.010 78);
-  --accent: oklch(0.952 0.010 78);
-  --accent-foreground: oklch(0.24 0.008 78);
-  --destructive: oklch(0.55 0.21 25);
-  --border: oklch(0.912 0.007 78);
-  --input: oklch(0.912 0.007 78);
-  --ring: oklch(0.72 0.138 65);
-  --radius: 0.5rem;
-  --sidebar: var(--card);
-  --sidebar-foreground: var(--card-foreground);
-  --sidebar-primary: var(--primary);
-  --sidebar-primary-foreground: var(--primary-foreground);
-  --sidebar-accent: var(--accent);
-  --sidebar-accent-foreground: var(--accent-foreground);
-  --sidebar-border: var(--border);
-  --sidebar-ring: var(--ring);
-}
-
-.dark {
-  --background: oklch(0.175 0.006 78);
-  --foreground: oklch(0.945 0.008 78);
-  --card: oklch(0.215 0.007 78);
-  --card-foreground: oklch(0.945 0.008 78);
-  --popover: oklch(0.225 0.007 78);
-  --popover-foreground: oklch(0.945 0.008 78);
-  --primary: oklch(0.76 0.135 65);
-  --primary-foreground: oklch(0.175 0.006 78);
-  --secondary: oklch(0.265 0.008 78);
-  --secondary-foreground: oklch(0.945 0.008 78);
-  --muted: oklch(0.265 0.008 78);
-  --muted-foreground: oklch(0.69 0.011 78);
-  --accent: oklch(0.285 0.009 78);
-  --accent-foreground: oklch(0.945 0.008 78);
-  --destructive: oklch(0.68 0.19 25);
-  --border: oklch(1 0 0 / 9%);
-  --input: oklch(1 0 0 / 12%);
-  --ring: oklch(0.76 0.135 65);
-  --sidebar: var(--card);
-  --sidebar-foreground: var(--card-foreground);
-  --sidebar-primary: var(--primary);
-  --sidebar-primary-foreground: var(--primary-foreground);
-  --sidebar-accent: var(--accent);
-  --sidebar-accent-foreground: var(--accent-foreground);
-  --sidebar-border: var(--border);
-  --sidebar-ring: var(--ring);
-}
-
-/*
- * The UI is deliberately compact: a title for the current window, the field
- * a note is typed into, a clear section label, readable note text, and two
- * quiet metadata steps for the journal's provenance and supporting status.
- */
-@utility type-title {
-  font-size: 1.125rem;
-  line-height: 1.2;
-  font-weight: 600;
-  letter-spacing: -0.02em;
-}
-
-/*
- * The Capture field is set at the title's size but in the note's own voice:
- * what you type is prose, not a heading, so it carries no extra weight and
- * no tightened tracking.
- */
-@utility type-field {
-  font-size: 1.125rem;
-  line-height: 1.4;
-}
-
-@utility type-section {
-  font-size: 0.875rem;
-  line-height: 1.25;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-}
-
-@utility type-body {
-  font-size: 0.8125rem;
-  line-height: 1.5;
-}
-
-@utility type-meta {
-  font-size: 0.6875rem;
-  line-height: 1.35;
-}
-
-@utility type-micro {
-  font-size: 0.625rem;
-  line-height: 1.3;
-  letter-spacing: 0.01em;
+/* Warm neutrals and one amber, from the app's own icon. Follows the Mac's
+   light or dark setting. */
+@theme {
+  --font-sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --color-page: light-dark(oklch(0.993 0.002 78), oklch(0.175 0.006 78));
+  --color-raised: light-dark(oklch(0.965 0.006 78), oklch(0.235 0.008 78));
+  --color-line: light-dark(oklch(0.9 0.007 78), oklch(0.31 0.009 78));
+  --color-ink: light-dark(oklch(0.19 0.008 78), oklch(0.945 0.008 78));
+  --color-soft: light-dark(oklch(0.5 0.01 78), oklch(0.71 0.011 78));
+  --color-amber: light-dark(oklch(0.72 0.138 65), oklch(0.76 0.135 65));
+  --color-amber-ink: light-dark(oklch(0.53 0.12 60), oklch(0.8 0.125 68));
+  --color-danger: light-dark(oklch(0.53 0.2 25), oklch(0.72 0.17 25));
 }
 
 @layer base {
-  * {
-    @apply border-border outline-ring/50;
-  }
-
   html {
-    @apply font-sans;
-    font-variant-numeric: tabular-nums;
+    color-scheme: light dark;
   }
 
   body {
-    @apply bg-background text-foreground;
-    margin: 0;
+    @apply bg-page text-ink text-sm;
+    font-variant-numeric: tabular-nums;
   }
 
-  /* The Capture window is transparent so its rounded corners show the desktop
-     rather than a squared-off page behind them. */
-  body.capture-window {
-    @apply bg-transparent;
+  button {
+    @apply cursor-default;
+  }
+
+  :focus-visible {
+    @apply outline-2 outline-offset-1 outline-amber;
   }
 }

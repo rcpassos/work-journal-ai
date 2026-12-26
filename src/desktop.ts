@@ -1,0 +1,60 @@
+import { invoke } from '@tauri-apps/api/core'
+import { listen } from '@tauri-apps/api/event'
+import { writeText } from '@tauri-apps/plugin-clipboard-manager'
+import Sql from '@tauri-apps/plugin-sql'
+import type { Database, Reminder } from './journal/journal'
+
+/** Must match `Message` in `src-tauri/src/lib.rs`. */
+export type Message =
+  | { kind: 'speak' }
+  | { kind: 'add'; text: string }
+  | { kind: 'complete'; id: string; date: string; time: string }
+  | { kind: 'checkForUpdate' }
+
+/** What the app asks of the Mac it runs on. */
+export interface Desktop {
+  /** Hands over every message, including any from before the window was ready. */
+  onMessage(handle: (message: Message) => void): () => void
+  hideWindow(): Promise<void>
+  /** Answers whether macOS has Dictation to start. */
+  startDictation(): Promise<boolean>
+  copy(text: string): Promise<void>
+  /** Answers whether macOS may show them. */
+  syncReminders(reminders: Reminder[]): Promise<boolean>
+  backUp(): Promise<void>
+  checkForUpdate(): Promise<string | null>
+  /** Restarts the app when it is done. */
+  installUpdate(): Promise<void>
+}
+
+export const desktop: Desktop = {
+  onMessage(handle) {
+    let stopped = false
+    async function takeInbox() {
+      if (stopped) return
+      for (const message of await invoke<Message[]>('take_inbox')) handle(message)
+    }
+    const listening = listen('inbox', takeInbox)
+    void listening.then(takeInbox)
+    return () => {
+      stopped = true
+      void listening.then((stop) => stop())
+    }
+  },
+  hideWindow: () => invoke('hide_window'),
+  startDictation: () => invoke('start_dictation'),
+  copy: (text) => writeText(text),
+  syncReminders: (reminders) => invoke('sync_reminders', { reminders }),
+  backUp: () => invoke('back_up'),
+  checkForUpdate: () => invoke('check_for_update'),
+  installUpdate: () => invoke('install_update'),
+}
+
+/** Opened and migrated on the Rust side before the window exists. */
+export async function openDatabase(): Promise<Database> {
+  const sql = await Sql.load('sqlite:work-journal.db')
+  return {
+    select: (query, params) => sql.select(query, params),
+    write: (statements) => invoke('write_journal', { statements }),
+  }
+}
