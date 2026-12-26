@@ -3,6 +3,7 @@
 //! and all of its rules live in `src/journal`.
 
 mod backup;
+mod former_home;
 mod reminders;
 
 use reminders::Reminder;
@@ -68,6 +69,7 @@ pub fn run() {
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(former_home::init())
         .plugin(
             tauri_plugin_sql::Builder::new()
                 .add_migrations(DATABASE, migrations())

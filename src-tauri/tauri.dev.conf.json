@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "Work Journal (Dev)",
-  "identifier": "com.pipecodes.work-journal.dev",
+  "identifier": "com.rafaelpassos.work-journal.dev",
   "bundle": {
     "createUpdaterArtifacts": false
   },
