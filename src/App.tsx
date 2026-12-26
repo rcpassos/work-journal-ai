@@ -1,54 +1,406 @@
-import type { Clock, Journal } from './journal/journal'
-import {
-  CAPTURE_WINDOW,
-  MAIN_WINDOW,
-  TASK_CREATION_WINDOW,
-  type Desktop,
-} from './platform/desktop'
-import type { AppSettings } from './settings/app-settings'
-import CaptureView from './views/capture/CaptureView'
-import MainWindow from './views/main/MainWindow'
-import TaskCreationView from './views/tasks/TaskCreationView'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { ChevronLeft, ChevronRight, Search } from 'lucide-react'
+import type { Desktop, Message } from './desktop'
+import { EntryLine, type EntryLineHandle } from './EntryLine'
+import { dayOf, formatDay, monthOf, nameDay, shiftDay, weekOf } from './journal/days'
+import { parseEntry, type Entry } from './journal/entry'
+import { remindersFor, type Journal, type LogItem, type Task } from './journal/journal'
+import { logAsMarkdown, standupAsMarkdown } from './journal/markdown'
+import { LogRow, TaskRow } from './rows'
 
-/**
- * Every window loads the same bundle; the window label picks the view. An
- * unrecognised label renders nothing at all.
- *
- * The collaborators are built once in `main.tsx` and handed down from here, so
- * no view reaches for the platform itself.
- */
-export default function App({
-  windowLabel,
-  desktop,
-  settings,
-  journal,
-  clock,
+/** How long a spoken entry stays on screen before the window goes away. */
+const SPOKEN_STAYS_MS = 2000
+
+interface Loaded {
+  day: string
+  tasks: Task[]
+  log: LogItem[]
+  projects: string[]
+}
+
+export default function App({ journal, desktop }: { journal: Journal; desktop: Desktop }) {
+  const [today, setToday] = useState(() => dayOf(new Date()))
+  const [day, setDay] = useState(today)
+  const [term, setTerm] = useState('')
+  const [loaded, setLoaded] = useState<Loaded | null>(null)
+  const [found, setFound] = useState<LogItem[]>([])
+  const [showLater, setShowLater] = useState(false)
+  const [added, setAdded] = useState<string | null>(null)
+  const [message, setMessage] = useState('')
+  const [remindersOff, setRemindersOff] = useState(false)
+  const [update, setUpdate] = useState<string | null>(null)
+  const line = useRef<EntryLineHandle>(null)
+  const search = useRef<HTMLInputElement>(null)
+
+  const reload = useCallback(async () => {
+    const [tasks, log, projects] = await Promise.all([
+      journal.tasks(),
+      journal.log(day, day),
+      journal.projects(),
+    ])
+    setLoaded({ day, tasks, log, projects })
+  }, [journal, day])
+
+  /** Does something, shows its result, and says so when it fails. */
+  const run = useCallback(
+    async (action: () => Promise<unknown>): Promise<boolean> => {
+      setMessage('')
+      try {
+        await action()
+        await reload()
+        return true
+      } catch (error) {
+        setMessage(`That did not work: ${error instanceof Error ? error.message : String(error)}`)
+        return false
+      }
+    },
+    [reload],
+  )
+
+  useEffect(() => {
+    let stale = false
+    void (async () => {
+      const items = term.trim() === '' ? [] : await journal.search(term)
+      if (!stale) setFound(items)
+    })()
+    return () => {
+      stale = true
+    }
+  }, [journal, term, loaded])
+
+  // Read again whenever the window comes forward or the day turns, and follow
+  // today to its next day when that is the one on screen.
+  useEffect(() => {
+    const refresh = () => {
+      const current = dayOf(new Date())
+      setToday(current)
+      if (current !== today && day === today) setDay(current)
+      else void run(async () => {})
+    }
+    refresh()
+    const timer = setInterval(() => {
+      if (dayOf(new Date()) !== today) refresh()
+    }, 30_000)
+    window.addEventListener('focus', refresh)
+    return () => {
+      clearInterval(timer)
+      window.removeEventListener('focus', refresh)
+    }
+  }, [run, day, today])
+
+  // Opening the window is enough to start typing.
+  useEffect(() => {
+    const focus = () => {
+      if (!(document.activeElement instanceof HTMLInputElement)) line.current?.focus()
+    }
+    window.addEventListener('focus', focus)
+    return () => window.removeEventListener('focus', focus)
+  }, [])
+
+  useEffect(() => {
+    desktop.backUp().catch((error: unknown) => console.error('no backup today', error))
+  }, [desktop, today])
+
+  const reminders = loaded === null ? null : JSON.stringify(remindersFor(loaded.tasks, new Date()))
+  useEffect(() => {
+    if (reminders === null) return
+    desktop
+      .syncReminders(JSON.parse(reminders))
+      .then((allowed) => setRemindersOff(!allowed))
+      .catch((error: unknown) => console.error('could not set the reminders', error))
+  }, [desktop, reminders])
+
+  // Speaking from another app shows the entry for a moment and goes back there,
+  // unless the window is being used by then.
+  const goBack = useRef(false)
+  const goingBack = useRef<ReturnType<typeof setTimeout>>(undefined)
+  const stay = () => {
+    goBack.current = false
+    clearTimeout(goingBack.current)
+  }
+
+  async function add(entry: Entry, spoken: boolean): Promise<boolean> {
+    const saved = await run(async () => {
+      setAdded(await journal.add(entry, spoken ? today : day))
+      if (spoken) setDay(today)
+    })
+    if (saved && spoken && goBack.current) {
+      goingBack.current = setTimeout(() => void desktop.hideWindow(), SPOKEN_STAYS_MS)
+    }
+    return saved
+  }
+
+  const receive = (received: Message) => {
+    switch (received.kind) {
+      case 'speak':
+        stay()
+        goBack.current = true
+        setTerm('')
+        setDay(today)
+        line.current?.listen()
+        break
+      case 'add': {
+        const entry = parseEntry(received.text, new Date(), { spoken: true })
+        goBack.current = true
+        setTerm('')
+        if (entry !== null) void add(entry, true)
+        break
+      }
+      case 'complete':
+        void run(() => journal.complete(received.id, received.date, received.time))
+        break
+      case 'checkForUpdate':
+        void run(async () => {
+          setMessage('Checking for updates…')
+          const version = await desktop.checkForUpdate()
+          setUpdate(version)
+          setMessage(version === null ? 'This is the latest version.' : '')
+        })
+    }
+  }
+  const receiver = useRef(receive)
+  useEffect(() => {
+    receiver.current = receive
+  })
+  useEffect(() => desktop.onMessage((received) => receiver.current(received)), [desktop])
+
+  function copy(what: string, text: () => Promise<string>) {
+    void run(async () => {
+      const copied = await text()
+      if (copied !== '') await desktop.copy(copied)
+      setMessage(copied === '' ? 'There is nothing to copy.' : `Copied ${what}.`)
+    })
+  }
+
+  const range = ({ from, to }: { from: string; to: string }) => async () =>
+    logAsMarkdown(await journal.log(from, to), today)
+
+  async function standup() {
+    const last = await journal.dayBefore(today)
+    const done = last === null ? [] : await journal.log(last, last)
+    return standupAsMarkdown(done, (await journal.tasks()).filter(isDue), today)
+  }
+
+  const isDue = ({ schedule }: Task) => schedule === null || schedule.date <= today
+
+  function onKeyDown(event: React.KeyboardEvent) {
+    clearTimeout(goingBack.current)
+    if (event.key === 'f' && event.metaKey) {
+      event.preventDefault()
+      search.current?.focus()
+    }
+    // Whatever had something to cancel has already done so.
+    if (event.key === 'Escape' && !event.defaultPrevented) void desktop.hideWindow()
+  }
+
+  const tasks = loaded?.tasks ?? []
+  const due = tasks.filter(isDue)
+  const later = tasks.filter((task) => !isDue(task))
+  // Whatever was just added is never out of sight.
+  const laterOpen = showLater || later.some((task) => task.id === added)
+  const searching = term.trim() !== ''
+  const projects = loaded?.projects ?? []
+
+  const taskRow = (task: Task) => (
+    <TaskRow
+      key={task.id}
+      task={task}
+      today={today}
+      projects={projects}
+      added={task.id === added}
+      onComplete={() =>
+        run(() => journal.complete(task.id, task.schedule?.date ?? null, task.schedule?.time ?? null))
+      }
+      onEdit={(entry) => run(() => journal.editTask(task.id, entry))}
+      onRemove={() => run(() => journal.remove('task', task.id))}
+    />
+  )
+  const logRow = (item: LogItem) => (
+    <LogRow
+      key={item.occurrence ?? item.id}
+      item={item}
+      projects={projects}
+      added={item.id === added}
+      onUndo={() => run(() => journal.undo(item))}
+      onEdit={(entry) => run(() => journal.editNote(item.id, entry))}
+      onRemove={() => run(() => journal.remove(item.kind, item.id))}
+    />
+  )
+
+  return (
+    <div className="flex h-screen flex-col" onKeyDown={onKeyDown} onPointerDown={stay}>
+      <header className="space-y-3 px-5 pt-4 pb-2">
+        <div className="flex items-center gap-1">
+          <IconButton label="Previous day" onClick={() => setDay(shiftDay(day, -1))}>
+            <ChevronLeft size={16} />
+          </IconButton>
+          <h1 className="text-lg font-semibold">
+            {nameDay(day, today)}
+            {day >= shiftDay(today, -1) && (
+              <span className="ml-2 font-normal text-soft">{formatDay(day, today)}</span>
+            )}
+          </h1>
+          <IconButton label="Next day" disabled={day >= today} onClick={() => setDay(shiftDay(day, 1))}>
+            <ChevronRight size={16} />
+          </IconButton>
+          {day !== today && (
+            <button className="rounded px-2 py-0.5 text-amber-ink hover:bg-raised" onClick={() => setDay(today)}>
+              Go to today
+            </button>
+          )}
+          <label className="ml-auto flex items-center gap-2 rounded-md bg-raised px-2 py-1 text-soft focus-within:outline-2 focus-within:outline-amber">
+            <Search size={14} />
+            <input
+              ref={search}
+              type="search"
+              aria-label="Search"
+              placeholder="Search"
+              className="w-28 bg-transparent text-ink outline-none placeholder:text-soft"
+              value={term}
+              onChange={(event) => setTerm(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key !== 'Escape' || term === '') return
+                event.preventDefault()
+                setTerm('')
+              }}
+            />
+          </label>
+        </div>
+        <EntryLine ref={line} projects={projects} onAdd={add} onDictate={desktop.startDictation} />
+      </header>
+
+      <main className="flex-1 space-y-5 overflow-y-auto px-5 py-2">
+        {searching ? (
+          <Results
+            items={found}
+            tasks={tasks.filter((task) =>
+              `${task.text} #${task.project} ${task.details}`.toLowerCase().includes(term.trim().toLowerCase()),
+            )}
+            today={today}
+            taskRow={taskRow}
+            onOpen={(opened) => {
+              setTerm('')
+              setDay(opened)
+            }}
+          />
+        ) : (
+          <>
+            {day === today && (
+              <Section title="To do" empty={loaded && 'Nothing to do.'}>
+                {due.map(taskRow)}
+              </Section>
+            )}
+            {day === today && later.length > 0 && (
+              <section>
+                <button
+                  className="flex items-center gap-1 rounded text-xs font-semibold text-soft hover:text-ink"
+                  aria-expanded={laterOpen}
+                  onClick={() => {
+                    setAdded(null)
+                    setShowLater(!laterOpen)
+                  }}
+                >
+                  <ChevronRight size={12} className={laterOpen ? 'rotate-90' : ''} />
+                  Later ({later.length})
+                </button>
+                {laterOpen && <ul className="mt-1">{later.map(taskRow)}</ul>}
+              </section>
+            )}
+            <Section title="Done" empty={loaded?.day === day && 'Nothing logged on this day.'}>
+              {loaded?.day === day && loaded.log.map(logRow)}
+            </Section>
+          </>
+        )}
+      </main>
+
+      <footer className="flex flex-wrap items-center gap-x-1 gap-y-1 border-t border-line px-5 py-2 text-xs text-soft">
+        Copy
+        <CopyButton onClick={() => copy('your standup', standup)}>Standup</CopyButton>
+        <CopyButton onClick={() => copy('the day', range({ from: day, to: day }))}>Day</CopyButton>
+        <CopyButton onClick={() => copy('the week', range(weekOf(day)))}>Week</CopyButton>
+        <CopyButton onClick={() => copy('the month', range(monthOf(day)))}>Month</CopyButton>
+        <span role="status" className="ml-auto">
+          {message || (remindersOff && 'Reminders are off in System Settings › Notifications.')}
+        </span>
+        {update !== null && (
+          <button
+            className="rounded bg-amber px-2 py-0.5 font-medium text-black"
+            onClick={() =>
+              run(async () => {
+                setUpdate(null)
+                setMessage('Updating…')
+                await desktop.installUpdate()
+              })
+            }
+          >
+            Update to {update} and restart
+          </button>
+        )}
+      </footer>
+    </div>
+  )
+}
+
+function Section({ title, empty, children }: { title: string; empty: React.ReactNode; children: React.ReactNode }) {
+  const isEmpty = !Array.isArray(children) || children.length === 0
+  return (
+    <section>
+      <h2 className="text-xs font-semibold text-soft">{title}</h2>
+      {isEmpty ? <p className="py-1.5 text-soft">{empty}</p> : <ul className="mt-1">{children}</ul>}
+    </section>
+  )
+}
+
+function Results({
+  items,
+  tasks,
+  today,
+  taskRow,
+  onOpen,
 }: {
-  windowLabel: string
-  desktop: Desktop
-  settings: AppSettings
-  journal: Promise<Journal>
-  /** What the day is, for the views that group by it. */
-  clock: Clock
+  items: LogItem[]
+  tasks: Task[]
+  today: string
+  taskRow: (task: Task) => React.ReactNode
+  onOpen: (day: string) => void
 }) {
-  if (windowLabel === CAPTURE_WINDOW) {
-    return <CaptureView desktop={desktop} journal={journal} />
-  }
+  if (items.length + tasks.length === 0) return <p className="text-soft">Nothing found.</p>
+  return (
+    <>
+      {tasks.length > 0 && <Section title="To do" empty={null}>{tasks.map(taskRow)}</Section>}
+      {items.length > 0 && (
+        <Section title="Done" empty={null}>
+          {items.map((item) => (
+            <li key={item.occurrence ?? item.id}>
+              <button
+                className="flex w-full gap-3 rounded-md px-2 py-1.5 text-left hover:bg-raised"
+                onClick={() => onOpen(item.day)}
+              >
+                <span className="w-24 shrink-0 text-soft">{nameDay(item.day, today)}</span>
+                <span className="min-w-0 break-words">
+                  {item.text}
+                  {item.project && <span className="text-amber-ink"> #{item.project}</span>}
+                </span>
+              </button>
+            </li>
+          ))}
+        </Section>
+      )}
+    </>
+  )
+}
 
-  if (windowLabel === TASK_CREATION_WINDOW) {
-    return <TaskCreationView desktop={desktop} journal={journal} />
-  }
+function IconButton({ label, ...props }: { label: string } & React.ComponentProps<'button'>) {
+  return (
+    <button
+      aria-label={label}
+      title={label}
+      className="rounded p-1 text-soft hover:bg-raised hover:text-ink disabled:opacity-30"
+      {...props}
+    />
+  )
+}
 
-  if (windowLabel === MAIN_WINDOW) {
-    return (
-      <MainWindow
-        desktop={desktop}
-        settings={settings}
-        journal={journal}
-        clock={clock}
-      />
-    )
-  }
-
-  return null
+function CopyButton(props: React.ComponentProps<'button'>) {
+  return <button className="rounded px-1.5 py-0.5 font-medium text-ink hover:bg-raised" {...props} />
 }

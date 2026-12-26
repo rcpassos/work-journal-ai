@@ -1,52 +1,81 @@
 # Work Journal
 
-A personal, local-first log of short work notes captured throughout the day, so that what you did is recoverable later — in a work summary, in a review, or as context for an LLM.
+One screen for what you did and what is next. Type a line or say it, in Portuguese or English.
 
-macOS on Apple Silicon only. No account, no server. Notes and Tasks live in a SQLite file on your Mac.
-
-**[Download for macOS](https://rcpassos.github.io/work-journal-ai/)** — or [build it yourself](CONTRIBUTING.md#building-locally).
-
-## How it works
-
-1. **Capture** — one Hotkey opens a text field over whatever you are doing. Write one line, press Enter, the window is gone.
-2. **File** — start the line with `#name` and the Note is filed under that Project. Names you already used are offered as you type.
-3. **Read back** — the Tray Menu copies Yesterday's Digest with no window open. One click further gives the Work Summary Material or a Work Summary.
-
-The [download page](https://rcpassos.github.io/work-journal-ai/) has a live demo of this loop.
-
-## What it does
-
-- **Notes** — capture from the Hotkey, the Tray Menu, or relaunch. Read any range (today, yesterday, this or last week or month), narrowed to one Project or not at all. Search every Note's text to jump to the day it lives on. Reword, refile to another day, or delete — no trash.
-- **Tasks** — commitments beside Notes, with their own Hotkey and always-ready window. A date, with an optional time; past dates read as overdue. Daily, weekly, monthly, yearly, or every-N repeats with one open occurrence, never a backlog. A dated Task with a time raises a local macOS alert.
-- **Work Summary** — Yesterday's Digest from the tray (Markdown, nothing to configure), Work Summary Material one click in (this week's Notes and completed work plus every current commitment), or a Work Summary in prose from your own OpenAI-compatible model. The summary is read before copying — it may be wrong and is never kept. Each result shows the range it was written from and when, and is marked outdated when the selected notes and tasks change. The API key stays in your keychain; everything else works without it.
-- **The rest** — today's macOS calendar meetings can become Notes on their own (off until you pick the calendars). Export the whole journal to Markdown any time. Automatic and on-demand Backup of the SQLite file, Restore with rollback, and self-updates from Settings.
-
-## Privacy
-
-The network is touched only for a Work Summary you request and an update you confirm. Meeting Import reads the local macOS calendar store — no OAuth, no network call.
+For macOS on Apple Silicon. No account and no server: everything is in one file on your Mac.
 
 ## Install
 
-The build is unsigned and unnotarized by design, so macOS quarantines the download. After dragging Work Journal to Applications, run once:
-
 ```bash
-xattr -dr com.apple.quarantine "/Applications/Work Journal.app"
+curl -fsSL https://raw.githubusercontent.com/rcpassos/work-journal-ai/main/install.sh | bash
 ```
 
-A copy you compiled yourself was never quarantined and needs nothing. Updates need nothing either — the app unpacks its own signed payload and restarts into it.
+The app is not signed with a paid Apple account, and installed this way it does not need to be. **Check for Updates…** in the menu bar brings later versions.
 
-Already running Work Journal? **Settings › About › Check for updates** installs the next version with no download and no terminal.
+## Use
 
-What changed in each version is in [CHANGELOG.md](CHANGELOG.md).
+The app lives in the menu bar.
 
-## Vocabulary
+| Hotkey | |
+| --- | --- |
+| `Ctrl+Shift+Cmd+J` | Open the journal, or put it away |
+| `Ctrl+Shift+Cmd+K` | Speak an entry |
 
-The words the app uses — Note, Task, Capture, Project, Digest, Work Summary, and the rest — are defined in [CONTEXT.md](CONTEXT.md) and are normative there and in the code.
+**A line is a note**, logged under today:
 
-## Contributing
+```
+Fixed the login redirect #acme
+```
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, checks, and releases.
+**A line starting with `[]` is a task.** End it with when it is due, if it is:
 
-## Licence
+```
+[] Enviar fatura amanhã às 15h
+[] Standup every weekday 9:30 #acme
+[] Pagar renda dia 31 todos os meses
+```
 
-MIT — see [LICENSE](LICENSE).
+- Ticking a task off adds it to the day's log, so nothing is written twice.
+- A task with a time gets a macOS reminder, with a **Complete** button.
+- `#name` first or last files the line under a project. Tab completes one used before.
+- Click any line to change it. The moon moves a task to tomorrow.
+- Go back a day to add what you forgot.
+- **Copy** puts a standup (your last working day and what is to do), or the day, week or month on screen, on the clipboard as Markdown.
+
+### Speaking
+
+Press the hotkey, speak, and stop. The entry saves itself and the window goes away.
+
+Anything you say is a note, unless it starts with "tarefa", "lembra-me de", "task" or "remind me to":
+
+> Tarefa enviar fatura amanhã às 15 horas
+
+The Mac does the listening. Once, in **System Settings › Keyboard › Dictation**, turn Dictation on and add Portuguese to its languages.
+
+### Siri
+
+To add an entry by voice alone, make a shortcut in the Shortcuts app with these three actions, and name it, for example, "Journal":
+
+1. **Dictate Text**, with Portuguese as its language
+2. **URL Encode** the dictated text
+3. **Open URLs**: `workjournal://add?text=` followed by the encoded text
+
+Then say "Hey Siri, Journal".
+
+### Changing the hotkeys
+
+Put them in `~/Library/Application Support/com.pipecodes.work-journal/settings.json` and start the app again:
+
+```json
+{ "hotkey": "Ctrl+Shift+Cmd+J", "speakHotkey": "Ctrl+Shift+Cmd+K" }
+```
+
+## Your data
+
+The journal is `work-journal.db`, a SQLite file in that same folder. A copy is made every day in `backups` beside it, and the newest 30 are kept. To go back to one, quit the app and put it in place of `work-journal.db`.
+
+The app uses the network only when you check for updates.
+
+## Development
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). MIT licence.

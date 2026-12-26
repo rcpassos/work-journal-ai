@@ -1,0 +1,69 @@
+import { dayOf, nameDay, shiftDay, shiftMonth, timeOf, weekdayOf } from './days'
+
+export type RepeatUnit = 'day' | 'week' | 'month' | 'year'
+
+export interface Repeat {
+  unit: RepeatUnit
+  /** Every N units, 1 or more. */
+  interval: number
+  /** 1 (Monday) to 7 (Sunday), ascending. Only a weekly repeat has any. */
+  weekdays: number[]
+}
+
+export interface Schedule {
+  date: string
+  time: string | null
+  repeat: Repeat | null
+}
+
+/** A time that is gone today, or any earlier day. A day alone lasts all day. */
+export function hasPassed(date: string, time: string | null, now: Date): boolean {
+  const today = dayOf(now)
+  if (date !== today) return date < today
+  return time !== null && time <= timeOf(now)
+}
+
+/**
+ * The first date in a series that `accept` takes. The series is counted from
+ * `anchor`, so a monthly task started on the 31st comes back to the 31st after
+ * a short month, and "every 2 weeks" keeps its weeks.
+ */
+export function firstSlot(
+  anchor: string,
+  repeat: Repeat,
+  accept: (date: string) => boolean,
+): string {
+  const monday = shiftDay(anchor, 1 - weekdayOf(anchor))
+
+  for (let step = 0; ; step += repeat.interval) {
+    const dates =
+      repeat.unit === 'day'
+        ? [shiftDay(anchor, step)]
+        : repeat.unit === 'week'
+          ? repeat.weekdays.map((weekday) => shiftDay(monday, step * 7 + weekday - 1))
+          : [shiftMonth(anchor, repeat.unit === 'month' ? step : step * 12)]
+    const found = dates.find((date) => date >= anchor && accept(date))
+    if (found !== undefined) return found
+  }
+}
+
+export function sameSchedule(one: Schedule | null, other: Schedule | null): boolean {
+  return JSON.stringify(one) === JSON.stringify(other)
+}
+
+const WEEKDAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun']
+
+/** In words the entry line reads back, so a task is edited the way it is typed. */
+export function formatRepeat({ unit, interval, weekdays }: Repeat): string {
+  const every = interval === 1 ? `every ${unit}` : `every ${interval} ${unit}s`
+  if (unit !== 'week') return every
+  if (interval === 1 && weekdays.join() === '1,2,3,4,5') return 'every weekday'
+  const days = weekdays.map((weekday) => WEEKDAYS[weekday - 1]).join(', ')
+  return interval === 1 ? `every ${days}` : `${every} on ${days}`
+}
+
+/** "Tomorrow 15:00, every month". */
+export function formatSchedule({ date, time, repeat }: Schedule, today: string): string {
+  const moment = [nameDay(date, today), time].filter(Boolean).join(' ')
+  return repeat === null ? moment : `${moment}, ${formatRepeat(repeat)}`
+}

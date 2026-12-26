@@ -1,8 +1,17 @@
 # Changelog
 
-What changed in each released version, newest first. Every `vX.Y.Z` section here is published verbatim as that release's notes, and Settings shows those notes to a reader deciding whether to update — so each bullet is a plain sentence, with no Markdown emphasis. See [CONTRIBUTING.md](CONTRIBUTING.md#cutting-a-release).
+What changed in each released version, newest first. Every `vX.Y.Z` section here is published verbatim as that release's notes, so each bullet is a plain sentence, with no Markdown emphasis. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing).
 
 ## Unreleased
+
+- Work Journal is now one screen with one line for everything: type what you did, or start with [] for something to do.
+- Entries can be spoken, in Portuguese or English: press Ctrl+Shift+Cmd+K, speak, and stop.
+- Say or type when a task is due, such as amanhã às 15h or every weekday 9:30, instead of filling in a form.
+- A Siri Shortcut can add entries through workjournal:// links.
+- Ticking off a task adds it to the day's log.
+- One click copies a standup, or a day, week or month.
+- Your notes and tasks carry over, and nothing is changed about how they are stored.
+- Gone are commits and calendar meetings as notes, AI summaries, Markdown export, onboarding, and the settings window. The task and View Tasks hotkeys are gone too.
 
 ## 0.21.0 — 2026-10-31
 
