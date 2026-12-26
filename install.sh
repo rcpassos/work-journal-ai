@@ -12,7 +12,10 @@ curl -fsSL "$latest" -o "$folder/latest.json"
 url=$(plutil -extract platforms.darwin-aarch64.url raw -o - "$folder/latest.json")
 curl -fL --progress-bar -H "Accept: application/octet-stream" "$url" | tar -xz -C "$folder"
 
-osascript -e 'if application id "com.pipecodes.work-journal" is running then quit application id "com.pipecodes.work-journal"' 2>/dev/null || true
+# Up to 0.21.0 the app was com.pipecodes.work-journal.
+for id in com.pipecodes.work-journal com.rafaelpassos.work-journal; do
+  osascript -e "if application id \"$id\" is running then quit application id \"$id\"" 2>/dev/null || true
+done
 rm -rf "$app"
 mv "$folder/Work Journal.app" "$app"
 open "$app"

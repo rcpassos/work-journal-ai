@@ -2,7 +2,7 @@
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "Work Journal",
   "version": "0.21.0",
-  "identifier": "com.pipecodes.work-journal",
+  "identifier": "com.rafaelpassos.work-journal",
   "build": {
     "frontendDist": "../dist",
     "devUrl": "http://localhost:1420",

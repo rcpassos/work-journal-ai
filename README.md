@@ -64,7 +64,7 @@ Then say "Hey Siri, Journal".
 
 ### Changing the hotkeys
 
-Put them in `~/Library/Application Support/com.pipecodes.work-journal/settings.json` and start the app again:
+Put them in `~/Library/Application Support/com.rafaelpassos.work-journal/settings.json` and start the app again:
 
 ```json
 { "hotkey": "Ctrl+Shift+Cmd+J", "speakHotkey": "Ctrl+Shift+Cmd+K" }
