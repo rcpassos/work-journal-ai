@@ -5,6 +5,8 @@ What changed in each released version, newest first. Every `vX.Y.Z` section here
 ## Unreleased
 
 - If installing or updating with the install command fails, the version you already had stays, or is put back, and the installer says what went wrong.
+- Changing a repeating task to a day it was already done now says, before it is saved, which day it will be due instead.
+- Undoing a repeating task no longer erases that it was done when the task was changed in the meantime.
 - Searching for # or null no longer finds tasks that have no project or description.
 - The journal is backed up on each day the app is used, by the Mac's own calendar. A day could be missed when the app stayed open past midnight.
 - A backup that fails, or is missed while the Mac sleeps, is made the next time the app can.

@@ -76,6 +76,39 @@ export function settle(
   return { date: hasPassed(today, time, now) ? shiftDay(today, 1) : today, time, repeat }
 }
 
+/** When a task is due, and what its next time round depends on. */
+export interface Standing {
+  schedule: Schedule | null
+  /** The date its repeat is counted from. */
+  anchor: string | null
+  /** The latest date of its repeat already done, which never opens again. */
+  lastDone: string | null
+}
+
+/**
+ * Where a task stands once it is given a schedule: what is shown before saving,
+ * and what is saved. A repeat opens on its first date from the one asked for,
+ * past any already done.
+ */
+export function opening(
+  { schedule, anchor, lastDone }: Standing,
+  asked: Schedule | null,
+): Omit<Standing, 'lastDone'> {
+  if (sameSchedule(schedule, asked)) return { schedule, anchor }
+  if (asked?.repeat == null) return { schedule: asked, anchor: null }
+
+  // A new time alone does not move where a series is counted from, or a
+  // monthly task edited in February would forget it falls on the 31st.
+  const onlyTime = schedule !== null && sameSchedule({ ...schedule, time: null }, { ...asked, time: null })
+  const from = (onlyTime ? anchor : null) ?? asked.date
+  const date = firstSlot(
+    from,
+    asked.repeat,
+    (slot) => slot >= asked.date && (lastDone === null || slot > lastDone),
+  )
+  return { schedule: { ...asked, date }, anchor: from }
+}
+
 export function sameSchedule(one: Schedule | null, other: Schedule | null): boolean {
   return JSON.stringify(one) === JSON.stringify(other)
 }
