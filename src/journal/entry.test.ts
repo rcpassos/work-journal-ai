@@ -29,6 +29,11 @@ describe('notes', () => {
   it.each([
     ['#Acme Fixed login', 'Fixed login'],
     ['Fixed login #acme', 'Fixed login'],
+    ['#42: fixed login #Acme', '#42: fixed login'],
+    ['#ação corrigida #acme', '#ação corrigida'],
+    ['#acme #42 Fixed login', '#42 Fixed login'],
+    ['#acme #42', '#42'],
+    ['#acme Fixed login #42', 'Fixed login #42'],
   ])('files %s under its project', (line, text) => {
     expect(parseEntry(line, now)).toMatchObject({ text, project: 'acme' })
   })
@@ -38,6 +43,10 @@ describe('notes', () => {
       text: 'Closed #42 for good',
       project: null,
     })
+  })
+
+  it('reads the first word as the project before the last one', () => {
+    expect(parseEntry('#42 Fix login #acme', now)).toMatchObject({ text: 'Fix login #acme', project: '42' })
   })
 
   it.each(['', '   ', '#acme', '[]', 'tarefa:'])('has nothing to add for "%s"', (line) => {
@@ -94,6 +103,19 @@ describe('tasks', () => {
         schedule: { date: '2026-12-27' },
       })
     }
+  })
+
+  it.each([
+    ['[] #acme #42 Fatura amanhã', '#42 Fatura'],
+    ['[] #acme #42 amanhã', '#42'],
+    ['[] #42: fatura amanhã #acme', '#42: fatura'],
+    ['[] #42: fatura #acme amanhã', '#42: fatura'],
+  ])('keeps the issue number in %s', (line, text) => {
+    expect(parseEntry(line, now)).toMatchObject({
+      text,
+      project: 'acme',
+      schedule: { date: '2026-12-27' },
+    })
   })
 })
 
@@ -195,10 +217,25 @@ describe('when a task is due', () => {
   })
 })
 
-describe('a project', () => {
-  it.each(['acme', null])('reads back the line it is joined to: %s', (project) => {
-    const task = { text: 'Rever o plano', project }
-    expect(splitProject(joinProject(task))).toEqual(task)
+describe('the line a project is joined to', () => {
+  it.each([
+    [{ text: 'Rever o plano', project: 'acme' }, 'Rever o plano #acme'],
+    [{ text: 'Rever o plano', project: null }, 'Rever o plano'],
+    [{ text: '#42: rever', project: 'acme' }, '#42: rever #acme'],
+    [{ text: '#42: rever', project: null }, '#42: rever'],
+    [{ text: '#42:', project: 'acme' }, '#42: #acme'],
+    [{ text: '#ação urgente', project: 'acme' }, '#ação urgente #acme'],
+    [{ text: 'Ver #42 hoje', project: 'acme' }, 'Ver #42 hoje #acme'],
+    [{ text: 'Rever #42', project: 'acme' }, 'Rever #42 #acme'],
+    [{ text: 'Rever #acme', project: 'acme' }, 'Rever #acme #acme'],
+    // At the end, these would be read as filed under their first word.
+    [{ text: '#42 Rever', project: 'acme' }, '#acme #42 Rever'],
+    [{ text: '#42', project: 'acme' }, '#acme #42'],
+    [{ text: '#acme Rever', project: 'acme' }, '#acme #acme Rever'],
+    [{ text: '#42 Rever #7', project: 'acme' }, '#acme #42 Rever #7'],
+  ])('for %o is "%s", and reads back the same', (said, line) => {
+    expect(joinProject(said)).toBe(line)
+    expect(splitProject(line)).toEqual(said)
   })
 })
 
