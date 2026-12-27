@@ -1,6 +1,14 @@
 import { dayOf, shiftDay, startOf, timeOf } from './days'
 import { joinProject, splitProject, type Entry } from './entry'
-import { firstSlot, hasPassed, sameSchedule, type RepeatUnit, type Schedule } from './schedule'
+import {
+  firstSlot,
+  hasPassed,
+  opening,
+  sameSchedule,
+  type RepeatUnit,
+  type Schedule,
+  type Standing,
+} from './schedule'
 
 export interface Statement {
   sql: string
@@ -14,17 +22,16 @@ export interface Database {
 }
 
 /** Something still to do. */
-export interface Task {
+export interface Task extends Standing {
   id: string
   text: string
   project: string | null
   /** Longer text under the task: its description, on screen. */
   details: string | null
-  schedule: Schedule | null
 }
 
 /** All of a task that can be changed. */
-export type TaskChange = Omit<Task, 'id'>
+export type TaskChange = Omit<Task, 'id' | 'anchor' | 'lastDone'>
 
 /** Something done: a note, or a task on the day it was ticked off. */
 export interface LogItem {
@@ -70,7 +77,7 @@ export function createJournal(database: Database, now: () => Date = () => new Da
   }
 
   async function readTask(id: string): Promise<TaskRow | undefined> {
-    return (await database.select<TaskRow>('SELECT * FROM tasks WHERE id = ?', [id]))[0]
+    return (await database.select<TaskRow>(`${TASKS} WHERE id = ?`, [id]))[0]
   }
 
   async function readLog(where: string, params: unknown[]): Promise<LogItem[]> {
@@ -81,14 +88,14 @@ export function createJournal(database: Database, now: () => Date = () => new Da
   }
 
   function insertTask(id: string, entry: Entry): Statement[] {
-    const { schedule } = entry
+    const { schedule, anchor } = opening({ schedule: null, anchor: null, lastDone: null }, entry.schedule)
     return [
       {
         // A task has no project column, so its project stays in its text.
         sql: 'INSERT INTO tasks (id, description, created_at) VALUES (?, ?, ?)',
         params: [id, joinProject(entry), now().toISOString()],
       },
-      ...reschedule(id, schedule && opening(schedule, schedule.date, null), schedule?.date ?? null),
+      ...reschedule(id, schedule, anchor),
     ]
   }
 
@@ -107,7 +114,7 @@ export function createJournal(database: Database, now: () => Date = () => new Da
           repeat?.unit ?? null,
           repeat?.interval ?? null,
           repeat?.weekdays.length ? repeat.weekdays.join(',') : null,
-          repeat === null ? null : anchor,
+          anchor,
           id,
         ],
       },
@@ -128,7 +135,7 @@ export function createJournal(database: Database, now: () => Date = () => new Da
     /** Everything still to do: dated first, then the newest. */
     async tasks(): Promise<Task[]> {
       const rows = await database.select<TaskRow>(
-        `SELECT * FROM tasks WHERE completed_at IS NULL
+        `${TASKS} WHERE completed_at IS NULL
          ORDER BY scheduled_date IS NULL, scheduled_date, scheduled_time IS NULL, scheduled_time,
                   created_at DESC`,
         [],
@@ -209,8 +216,7 @@ export function createJournal(database: Database, now: () => Date = () => new Da
     editTask: inTurn(async (id: string, change: TaskChange): Promise<void> => {
       const row = await readTask(id)
       if (row === undefined || row.completed_at !== null) return
-      const { schedule } = change
-      const before = toTask(row).schedule
+      const before = toTask(row)
       const statements: Statement[] = [
         {
           sql: 'UPDATE tasks SET description = ?, details = ? WHERE id = ?',
@@ -218,18 +224,9 @@ export function createJournal(database: Database, now: () => Date = () => new Da
         },
       ]
 
-      if (!sameSchedule(before, schedule)) {
-        const [{ kept }] = await database.select<{ kept: string | null }>(
-          `SELECT MAX(scheduled_date) AS kept FROM task_occurrences
-           WHERE task_id = ? AND completed_at IS NOT NULL`,
-          [id],
-        )
-        // A new time alone does not move where a series is counted from, or a
-        // monthly task edited in February would forget it falls on the 31st.
-        const onlyTime = before !== null && schedule !== null &&
-          sameSchedule({ ...before, time: null }, { ...schedule, time: null })
-        const anchor = onlyTime ? row.recurrence_anchor_date : (schedule?.date ?? null)
-        statements.push(...reschedule(id, schedule && opening(schedule, anchor, kept), anchor))
+      if (!sameSchedule(before.schedule, change.schedule)) {
+        const { schedule, anchor } = opening(before, change.schedule)
+        statements.push(...reschedule(id, schedule, anchor))
       }
 
       await database.write(statements)
@@ -282,28 +279,34 @@ export function createJournal(database: Database, now: () => Date = () => new Da
       return true
     }),
 
-    /** Puts a completed task back to do. */
+    /**
+     * Puts a completed task back to do. A repeating one goes back only while
+     * the time round that followed is still open: the log on screen may be
+     * older than a change that replaced it.
+     */
     undo: inTurn(async ({ id, occurrence }: LogItem): Promise<void> => {
-      await database.write(
-        occurrence === null
-          ? [{ sql: 'UPDATE tasks SET completed_at = NULL WHERE id = ?', params: [id] }]
-          : [
-              {
-                sql: 'DELETE FROM task_occurrences WHERE advanced_from = ? AND completed_at IS NULL',
-                params: [occurrence],
-              },
-              {
-                sql: 'UPDATE task_occurrences SET completed_at = NULL WHERE id = ?',
-                params: [occurrence],
-              },
-              {
-                sql: `UPDATE tasks SET (scheduled_date, scheduled_time) =
-                        (SELECT scheduled_date, scheduled_time FROM task_occurrences WHERE id = ?)
-                      WHERE id = ?`,
-                params: [occurrence, id],
-              },
-            ],
+      if (occurrence === null) {
+        await database.write([
+          { sql: 'UPDATE tasks SET completed_at = NULL WHERE id = ?', params: [id] },
+        ])
+        return
+      }
+
+      const [next] = await database.select<{ id: string }>(
+        'SELECT id FROM task_occurrences WHERE advanced_from = ? AND completed_at IS NULL',
+        [occurrence],
       )
+      if (next === undefined) return
+      await database.write([
+        { sql: 'DELETE FROM task_occurrences WHERE id = ?', params: [next.id] },
+        { sql: 'UPDATE task_occurrences SET completed_at = NULL WHERE id = ?', params: [occurrence] },
+        {
+          sql: `UPDATE tasks SET (scheduled_date, scheduled_time) =
+                  (SELECT scheduled_date, scheduled_time FROM task_occurrences WHERE id = ?)
+                WHERE id = ?`,
+          params: [occurrence, id],
+        },
+      ])
     }),
 
     /**
@@ -340,6 +343,12 @@ export function remindersFor(tasks: Task[], now: Date): Reminder[] {
       : [{ id, text, date: schedule.date, time: schedule.time }],
   )
 }
+
+/** Tasks, each with the latest date of its repeat already done. */
+const TASKS = `
+  SELECT *, (SELECT MAX(done.scheduled_date) FROM task_occurrences AS done
+             WHERE done.task_id = tasks.id AND done.completed_at IS NOT NULL) AS last_done
+  FROM tasks`
 
 /** Notes and completed tasks as one list. Only a note has a day of its own. */
 const LOG = `
@@ -381,6 +390,7 @@ interface TaskRow {
   recurrence_interval: number | null
   recurrence_weekdays: string | null
   recurrence_anchor_date: string | null
+  last_done: string | null
 }
 
 function toLogItem({ day, at, undoable, ...row }: LogRow): LogItem {
@@ -400,6 +410,8 @@ function toTask(row: TaskRow): Task {
     id: row.id,
     ...splitProject(row.description),
     details: row.details,
+    anchor: row.recurrence_anchor_date,
+    lastDone: row.last_done,
     schedule:
       row.scheduled_date === null
         ? null
@@ -428,17 +440,6 @@ function insertNote(
     sql: 'INSERT INTO notes (id, body, project, captured_at, journal_day) VALUES (?, ?, ?, ?, ?)',
     params: [id, text, project, at, day],
   }
-}
-
-/** A repeating task opens on its first date from the one asked for, past any already done. */
-function opening(schedule: Schedule, anchor: string | null, kept: string | null): Schedule {
-  if (schedule.repeat === null) return schedule
-  const date = firstSlot(
-    anchor ?? schedule.date,
-    schedule.repeat,
-    (slot) => slot >= schedule.date && (kept === null || slot > kept),
-  )
-  return { ...schedule, date }
 }
 
 function compare(one: string, other: string): number {
