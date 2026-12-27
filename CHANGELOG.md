@@ -5,6 +5,7 @@ What changed in each released version, newest first. Every `vX.Y.Z` section here
 ## Unreleased
 
 - If installing or updating with the install command fails, the version you already had stays, or is put back, and the installer says what went wrong.
+- Searching for # or null no longer finds tasks that have no project or description.
 
 ## 0.23.1 — 2026-12-27
 
