@@ -26,6 +26,7 @@ beforeEach(() => {
     }),
     hideWindow: vi.fn(async () => {}),
     startDictation: vi.fn(async () => true),
+    stopDictation: vi.fn(async () => {}),
     copy: vi.fn(async () => {}),
     syncReminders: vi.fn(async () => true),
     backUp: vi.fn(async () => {}),
@@ -42,6 +43,10 @@ afterEach(() => {
 const open = () => render(<App journal={journal} desktop={desktop} />)
 const entryLine = () => screen.getByRole('textbox', { name: 'New entry' })
 const section = (title: string) => within(screen.getByRole('heading', { name: title }).parentElement!)
+/** Lets time pass in steps, so that React keeps up with it. */
+async function pass(ms: number) {
+  for (let passed = 0; passed < ms; passed += 100) await act(() => vi.advanceTimersByTimeAsync(100))
+}
 const add = (line: string, day = today) => journal.add(parseEntry(line, new Date())!, day)
 
 it('adds a note to the log and a task to what there is to do', async () => {
@@ -215,6 +220,16 @@ it('asks before deleting', async () => {
   await waitFor(() => expect(screen.queryByText('Mistake')).toBeNull())
 })
 
+it('deletes though WebKit takes focus from a pressed button', async () => {
+  await add('Mistake')
+  open()
+  await userEvent.click(await screen.findByRole('button', { name: 'Delete Mistake' }))
+  const confirm = screen.getByRole('button', { name: 'Delete?' })
+  if (fireEvent.mouseDown(confirm)) act(() => confirm.blur())
+  fireEvent.click(confirm)
+  await waitFor(() => expect(screen.queryByText('Mistake')).toBeNull())
+})
+
 it('adds to the day on screen', async () => {
   const yesterday = shiftDay(today, -1)
   open()
@@ -279,20 +294,20 @@ it('saves a spoken entry once the talking stops, then goes away', async () => {
   const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
   open()
   send({ kind: 'speak' })
-  await act(() => vi.advanceTimersByTimeAsync(100))
+  await pass(100)
   expect(desktop.startDictation).toHaveBeenCalled()
   expect(document.activeElement).toBe(entryLine())
 
   await user.keyboard('Tarefa enviar fatura')
-  await act(() => vi.advanceTimersByTimeAsync(1500))
+  await pass(1500)
   await user.keyboard(' hoje às 23h59.')
   expect(await journal.tasks()).toEqual([])
 
-  await act(() => vi.advanceTimersByTimeAsync(3000))
+  await pass(3000)
   expect(await journal.tasks()).toMatchObject([
     { text: 'Enviar fatura', schedule: { date: today, time: '23:59' } },
   ])
-  await act(() => vi.advanceTimersByTimeAsync(2500))
+  await pass(2500)
   expect(desktop.hideWindow).toHaveBeenCalled()
 })
 
@@ -315,10 +330,46 @@ it('stays when it is spoken to from its own window', async () => {
   open()
   await user.click(screen.getByRole('button', { name: 'Speak an entry' }))
   await user.keyboard('Tarefa rever o contrato amanhã')
-  await act(() => vi.advanceTimersByTimeAsync(8000))
+  await pass(8000)
   // In sight, though it is for later.
   expect(screen.getByText('Rever o contrato')).toBeTruthy()
   expect(desktop.hideWindow).not.toHaveBeenCalled()
+})
+
+it('clears the line though Dictation holds on to its words until it is stopped', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true })
+  open()
+  const line = entryLine() as HTMLInputElement
+  const dictate = (value: string) => fireEvent.change(line, { target: { value } })
+  let dictating = false
+  desktop.startDictation.mockImplementation(async () => (dictating = true))
+  desktop.stopDictation.mockImplementation(async () => {
+    dictating = false
+    setTimeout(() => dictate('Corrigi o login.'), 200)
+  })
+  send({ kind: 'speak' })
+  await pass(100)
+  dictate('corrigi o login')
+  for (let passed = 0; passed < 5000; passed += 100) {
+    await pass(100)
+    if (dictating && line.value === '') dictate('corrigi o login')
+  }
+  expect(await journal.log(today, today)).toMatchObject([{ text: 'Corrigi o login' }])
+  expect(line.value).toBe('')
+})
+
+it('saves right away when the microphone is pressed again', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true })
+  open()
+  const microphone = screen.getByRole('button', { name: 'Speak an entry' })
+  fireEvent.click(microphone)
+  await pass(100)
+  fireEvent.change(entryLine(), { target: { value: 'Corrigi o login' } })
+  fireEvent.click(microphone)
+  await pass(600)
+  expect(desktop.startDictation).toHaveBeenCalledOnce()
+  expect(desktop.stopDictation).toHaveBeenCalledOnce()
+  expect(await journal.log(today, today)).toHaveLength(1)
 })
 
 it('forgets a spoken entry on Escape', async () => {
@@ -327,7 +378,7 @@ it('forgets a spoken entry on Escape', async () => {
   open()
   send({ kind: 'speak' })
   await user.keyboard('Não era isto{Escape}')
-  await act(() => vi.advanceTimersByTimeAsync(10_000))
+  await pass(10_000)
   expect(await journal.log(today, today)).toEqual([])
 })
 

@@ -81,6 +81,7 @@ pub fn run() {
             take_inbox,
             hide_window,
             start_dictation,
+            stop_dictation,
             write_journal,
             back_up,
             sync_reminders,
@@ -191,6 +192,24 @@ fn start_dictation() -> bool {
     }
     #[cfg(not(target_os = "macos"))]
     false
+}
+
+/// Stops Dictation, if it is listening, by taking the field from it and giving it
+/// back. `stopDictation:` cannot do this: it is the same switch as
+/// `startDictation:`, and AppKit does not notice here that Dictation has started,
+/// so it only asks to start again.
+#[tauri::command]
+fn stop_dictation() {
+    #[cfg(target_os = "macos")]
+    unsafe {
+        use objc2::{class, msg_send, rc::Retained, runtime::AnyObject};
+        let field: Option<Retained<AnyObject>> =
+            msg_send![class!(NSTextInputContext), currentInputContext];
+        if let Some(field) = field {
+            let _: () = msg_send![&*field, deactivate];
+            let _: () = msg_send![&*field, activate];
+        }
+    }
 }
 
 /// `workjournal://add?text=…` adds an entry and `workjournal://speak` listens

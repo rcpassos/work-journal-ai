@@ -273,7 +273,13 @@ export default function App({ journal, desktop }: { journal: Journal; desktop: D
             />
           </label>
         </div>
-        <EntryLine ref={line} projects={projects} onAdd={add} onDictate={desktop.startDictation} />
+        <EntryLine
+          ref={line}
+          projects={projects}
+          onAdd={add}
+          startDictation={desktop.startDictation}
+          stopDictation={desktop.stopDictation}
+        />
       </header>
 
       <main className="flex-1 space-y-5 overflow-y-auto px-5 py-2">
