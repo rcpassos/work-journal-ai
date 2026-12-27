@@ -2,6 +2,10 @@
 
 What changed in each released version, newest first. Every `vX.Y.Z` section here is published verbatim as that release's notes, so each bullet is a plain sentence, with no Markdown emphasis. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing).
 
+## Unreleased
+
+- If installing or updating with the install command fails, the version you already had stays, or is put back, and the installer says what went wrong.
+
 ## 0.23.1 — 2026-12-27
 
 - The second click of deleting a note or a task works again.
