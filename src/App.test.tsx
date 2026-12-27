@@ -684,3 +684,210 @@ it('asks again after a failed backup, and once the Mac has slept past midnight',
   await pass(30_000)
   expect(desktop.backUp).toHaveBeenCalled()
 })
+
+/** Has every refresh from now on wait for its turn to end, with what it read when it started. */
+function holdRefreshes() {
+  const read = journal.tasks
+  const held: { land: () => Promise<void>; fail: () => Promise<void> }[] = []
+  journal.tasks = () => {
+    const tasks = read()
+    return new Promise((resolve, reject) => {
+      held.push({
+        land: () => act(async () => resolve(tasks)),
+        fail: () => act(async () => reject(new Error('disk busy'))),
+      })
+    })
+  }
+  return held
+}
+const failRefreshes = () => vi.spyOn(journal, 'tasks').mockRejectedValue(new Error('disk busy'))
+const cannotRefresh = () => screen.queryByText('Could not refresh the screen: disk busy')
+const comeBack = () => act(async () => void window.dispatchEvent(new Event('focus')))
+const leave = () => act(() => void window.dispatchEvent(new Event('blur')))
+
+it('keeps an entry saved when only the refresh after it fails', async () => {
+  open()
+  await section('Done').findByText('Nothing logged on this day.')
+  const reads = failRefreshes()
+  await userEvent.type(entryLine(), 'Fixed login{Enter}')
+  await waitFor(() => expect(cannotRefresh()).toBeTruthy())
+  expect(screen.queryByText(/That did not work/)).toBeNull()
+  expect(lineSays()).toBe('')
+  await userEvent.keyboard('{Enter}')
+
+  // Only the read is tried again, as often as it takes.
+  const refresh = () => userEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+  await refresh()
+  expect(cannotRefresh()).toBeTruthy()
+  reads.mockRestore()
+  await refresh()
+  expect(await section('Done').findByText('Fixed login')).toBeTruthy()
+  expect(cannotRefresh()).toBeNull()
+  expect(await logged()).toEqual(['Fixed login'])
+})
+
+it('adds the same line twice when it is entered twice', async () => {
+  open()
+  await userEvent.type(entryLine(), 'Coffee with Ana{Enter}Coffee with Ana{Enter}')
+  expect(await section('Done').findAllByText('Coffee with Ana')).toHaveLength(2)
+  expect(await logged()).toEqual(['Coffee with Ana', 'Coffee with Ana'])
+})
+
+it('gives a line that failed to save back behind what is typed since', async () => {
+  let fail: (error: Error) => void
+  const save = journal.add
+  journal.add = () => new Promise((_, reject) => (fail = reject))
+  open()
+  await userEvent.type(entryLine(), 'First{Enter}Second')
+  await act(async () => fail(new Error('disk full')))
+  expect(screen.getByText('That did not work: disk full')).toBeTruthy()
+  expect(lineSays()).toBe('Second')
+
+  journal.add = save
+  await userEvent.keyboard('{Enter}')
+  await waitFor(() => expect(lineSays()).toBe('First'))
+  await userEvent.keyboard('{Enter}')
+  expect(await section('Done').findByText('First')).toBeTruthy()
+  expect(await logged()).toEqual(['First', 'Second'])
+})
+
+it('stays on today with what Siri added when the read of another day lands late', async () => {
+  open()
+  await userEvent.click(screen.getByRole('button', { name: 'Previous day' }))
+  await section('Done').findByText('Nothing logged on this day.')
+  const held = holdRefreshes()
+  await comeBack()
+  send({ kind: 'add', text: 'Corrigi o erro do login.' })
+  await screen.findByRole('heading', { name: /^Today/ })
+  await waitFor(() => expect(held.length).toBeGreaterThan(1))
+  for (const read of held.reverse()) await read.land()
+
+  expect(screen.getByRole('heading', { name: /^Today/ })).toBeTruthy()
+  expect(section('Done').getByText('Corrigi o erro do login')).toBeTruthy()
+  expect(await logged()).toEqual(['Corrigi o erro do login'])
+})
+
+it('shows the selected day though the read of the one before it lands last', async () => {
+  await add('Today only')
+  await add('Yesterday only', shiftDay(today, -1))
+  const held = holdRefreshes()
+  open()
+  await userEvent.click(screen.getByRole('button', { name: 'Previous day' }))
+  for (const read of held.reverse()) await read.land()
+  expect(section('Done').getByText('Yesterday only')).toBeTruthy()
+  expect(screen.queryByText('Today only')).toBeNull()
+})
+
+it.each(['land', 'fail'] as const)('drops an older read of the same day when it %ss late', async (end) => {
+  open()
+  await section('To do').findByText('Nothing to do.')
+  const held = holdRefreshes()
+  await comeBack()
+  await add('Fixed login #acme')
+  await add('[] Send invoice')
+  await comeBack()
+  const [older, newer] = held
+  await newer.land()
+  await older[end]()
+  expect(section('Done').getByText('Fixed login')).toBeTruthy()
+  expect(section('To do').getByText('Send invoice')).toBeTruthy()
+  await userEvent.type(entryLine(), 'Call #ac')
+  expect(screen.getByText(/#acme/, { selector: '#entry-hint' })).toBeTruthy()
+  expect(screen.queryByText(/disk busy/)).toBeNull()
+})
+
+it('still says the latest read failed when an older one lands after it', async () => {
+  open()
+  await section('To do').findByText('Nothing to do.')
+  const held = holdRefreshes()
+  await comeBack()
+  await comeBack()
+  const [older, newer] = held
+  await newer.fail()
+  await older.land()
+  expect(cannotRefresh()).toBeTruthy()
+})
+
+it('reads the day on screen after a change that began on another', async () => {
+  await add('[] Send invoice')
+  await add('Yesterday only', shiftDay(today, -1))
+  const complete = journal.complete
+  let finish: () => void
+  journal.complete = async (...task) => {
+    await new Promise<void>((resolve) => (finish = resolve))
+    return complete(...task)
+  }
+  open()
+  await userEvent.click(await screen.findByRole('checkbox', { name: 'Complete Send invoice' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Previous day' }))
+  await section('Done').findByText('Yesterday only')
+  const reads = vi.spyOn(journal, 'log')
+  await act(async () => finish())
+  await waitFor(() => expect(reads).toHaveBeenCalled())
+  await act(async () => {})
+  expect(section('Done').getByText('Yesterday only')).toBeTruthy()
+
+  // What the change did is not lost to the day it began on.
+  await userEvent.click(screen.getByRole('button', { name: 'Go to today' }))
+  expect(await section('Done').findByText('Send invoice')).toBeTruthy()
+})
+
+it('shows a change that is saved after a newer read began', async () => {
+  const save = journal.add
+  let finish: () => void
+  journal.add = async (...entry) => {
+    await new Promise<void>((resolve) => (finish = resolve))
+    return save(...entry)
+  }
+  open()
+  await section('Done').findByText('Nothing logged on this day.')
+  const held = holdRefreshes()
+  await userEvent.type(entryLine(), 'Slow{Enter}')
+  await comeBack()
+  await act(async () => finish())
+  await waitFor(() => expect(held).toHaveLength(2))
+  for (const read of held.reverse()) await read.land()
+  expect(section('Done').getByText('Slow')).toBeTruthy()
+})
+
+it('closes a task that was saved though the refresh fails', async () => {
+  await add('[] Send invoice')
+  open()
+  await userEvent.click(await screen.findByRole('button', { name: 'Send invoice' }))
+  await userEvent.type(field('Description'), 'Ask Rui.')
+  failRefreshes()
+  await save()
+  await waitFor(() => expect(cannotRefresh()).toBeTruthy())
+  expect(screen.queryByRole('form')).toBeNull()
+  expect(screen.queryByText(/That did not work/)).toBeNull()
+})
+
+it('says what an action did beside a refresh that fails, until the window is left', async () => {
+  await add('Send invoice')
+  open()
+  const makeTask = await screen.findByRole('button', { name: 'Make Send invoice a task' })
+  const reads = failRefreshes()
+  await userEvent.click(makeTask)
+  await waitFor(() => expect(cannotRefresh()).toBeTruthy())
+  expect(screen.getByText('Now a task.')).toBeTruthy()
+
+  reads.mockRestore()
+  await comeBack()
+  expect(await section('To do').findByText('Send invoice')).toBeTruthy()
+  expect(cannotRefresh()).toBeNull()
+  expect(screen.getByText('Now a task.')).toBeTruthy()
+  leave()
+  expect(screen.queryByText('Now a task.')).toBeNull()
+})
+
+it('still says what failed while the window was away when it comes back', async () => {
+  journal.complete = () => Promise.reject(new Error('disk full'))
+  open()
+  await section('To do').findByText('Nothing to do.')
+  leave()
+  send({ kind: 'complete', id: 'any', date: today, time: '15:00' })
+  expect(await screen.findByText('That did not work: disk full')).toBeTruthy()
+  await comeBack()
+  await act(async () => {})
+  expect(screen.getByText('That did not work: disk full')).toBeTruthy()
+})
