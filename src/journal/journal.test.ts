@@ -1,15 +1,17 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { parseEntry, parseTask } from './entry'
-import { createJournal, remindersFor, type Journal, type Task } from './journal'
+import { createJournal, remindersFor, type Database, type Journal, type Task } from './journal'
 import { logAsMarkdown, standupAsMarkdown } from './markdown'
 import { openTestDatabase } from './testing/database'
 
+let database: Database
 let journal: Journal
 let now: Date
 
 beforeEach(() => {
   now = new Date(2026, 11, 28, 10, 0) // a Monday
-  journal = createJournal(openTestDatabase(), () => now)
+  database = openTestDatabase()
+  journal = createJournal(database, () => now)
 })
 
 const at = (day: number, hour: number, minute = 0) => new Date(2026, 11, day, hour, minute)
@@ -197,6 +199,82 @@ describe('repeating tasks', () => {
     now = new Date(2027, 1, 28, 9)
     await complete(id)
     expect((await journal.tasks()).map(when)).toEqual(['2027-03-31 10:00'])
+  })
+
+  describe('undone after its next time round was replaced', () => {
+    const stored = async () => ({
+      tasks: await database.select('SELECT * FROM tasks', []),
+      occurrences: await database.select('SELECT * FROM task_occurrences ORDER BY id', []),
+      notes: await database.select('SELECT * FROM notes', []),
+    })
+    const open = async () =>
+      (
+        await database.select<{ scheduled_date: string }>(
+          'SELECT scheduled_date FROM task_occurrences WHERE completed_at IS NULL',
+          [],
+        )
+      ).map((one) => one.scheduled_date)
+
+    it('stays done when Undo was asked for while the repeat was being stopped', async () => {
+      const id = await add('[] Standup every day')
+      await complete(id)
+      const [done] = await journal.log('2026-12-28', '2026-12-28')
+      expect(done.undoable).toBe(true)
+
+      const { write } = database
+      let letSave = () => {}
+      const held = new Promise<void>((resolve) => (letSave = resolve))
+      let saving = () => {}
+      const started = new Promise<void>((resolve) => (saving = resolve))
+      database.write = async (statements) => {
+        database.write = write
+        saving()
+        await held
+        await write(statements)
+      }
+      const saved = edit(id, 'Standup 2026-12-29')
+      await started
+      const undone = journal.undo(done)
+      letSave()
+      await Promise.all([saved, undone])
+
+      expect(await journal.tasks()).toMatchObject([
+        { schedule: { date: '2026-12-29', time: null, repeat: null } },
+      ])
+      expect(await journal.log('2026-12-28', '2026-12-28')).toMatchObject([
+        { occurrence: done.occurrence, undoable: false },
+      ])
+      expect(await open()).toEqual([])
+    })
+
+    it.each<[string, (id: string) => Promise<unknown>, string[]]>([
+      ['a new time', (id) => edit(id, 'Standup 2026-12-29 every day 15:00'), ['2026-12-29']],
+      ['a new date', (id) => edit(id, 'Standup 2027-01-04 every day'), ['2027-01-04']],
+      ['the next one done', complete, ['2026-12-30']],
+      ['the task deleted', (id) => journal.remove('task', id), []],
+    ])('leaves everything as it is after %s', async (_, change, left) => {
+      const id = await add('[] Standup every day')
+      await complete(id)
+      const [done] = await journal.log('2026-12-28', '2026-12-28')
+      await change(id)
+      const before = await stored()
+      await journal.undo(done)
+      expect(await stored()).toEqual(before)
+      expect(await open()).toEqual(left)
+    })
+
+    it('still reopens the latest one, and only that one', async () => {
+      const id = await add('[] Standup every day')
+      await complete(id)
+      await edit(id, 'Standup 2026-12-29 every day 15:00')
+      now = at(28, 11)
+      await complete(id)
+      const [first, second] = await journal.log('2026-12-28', '2026-12-28')
+      await journal.undo(second)
+      await journal.undo(first)
+      expect((await journal.tasks()).map(when)).toEqual(['2026-12-29 15:00'])
+      expect(await open()).toEqual(['2026-12-29'])
+    })
   })
 
   it('leaves what was done in the log when it is deleted', async () => {
