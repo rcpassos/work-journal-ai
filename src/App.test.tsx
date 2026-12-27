@@ -661,3 +661,26 @@ it('adds what a Siri Shortcut heard', async () => {
   send({ kind: 'add', text: 'Corrigi o erro do login.' })
   expect(await section('Done').findByText('Corrigi o erro do login')).toBeTruthy()
 })
+
+it('asks for a backup when it opens and whenever the window comes back', async () => {
+  open()
+  expect(desktop.backUp).toHaveBeenCalledTimes(1)
+  act(() => void window.dispatchEvent(new Event('focus')))
+  expect(desktop.backUp).toHaveBeenCalledTimes(2)
+})
+
+it('asks again after a failed backup, and once the Mac has slept past midnight', async () => {
+  vi.useFakeTimers({ now: new Date(2026, 6, 6, 9) })
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  desktop.backUp.mockRejectedValueOnce(new Error('disk full'))
+  open()
+  expect(desktop.backUp).toHaveBeenCalledTimes(1)
+  await pass(30_000)
+  expect(desktop.backUp).toHaveBeenCalledTimes(2)
+
+  // Asleep, no timer runs. The window has focus throughout, so none arrives.
+  vi.setSystemTime(new Date(2026, 6, 7, 8))
+  desktop.backUp.mockClear()
+  await pass(30_000)
+  expect(desktop.backUp).toHaveBeenCalled()
+})
