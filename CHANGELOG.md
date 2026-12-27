@@ -4,6 +4,7 @@ What changed in each released version, newest first. Every `vX.Y.Z` section here
 
 ## Unreleased
 
+- If installing or updating with the install command fails, the version you already had stays, or is put back, and the installer says what went wrong.
 - What you were typing is no longer lost when you start speaking: it comes back once the spoken entry is saved or cancelled.
 - Typed entries save again after a spoken one is cancelled with Escape.
 - When a spoken entry cannot be saved, its text returns to the line and what you were typing is kept behind it.
