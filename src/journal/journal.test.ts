@@ -71,6 +71,14 @@ describe('the log', () => {
     await journal.remove('note', id)
     expect(await journal.log('2026-12-28', '2026-12-28')).toEqual([])
   })
+
+  it.each([
+    ['#42: fixed login #acme', '#42: fixed login'],
+    ['#acme #42 Fixed login', '#42 Fixed login'],
+  ])('files the note "%s" under its project', async (line, text) => {
+    await add(line)
+    expect(await journal.log('2026-12-28', '2026-12-28')).toMatchObject([{ text, project: 'acme' }])
+  })
 })
 
 describe('tasks', () => {
@@ -138,6 +146,59 @@ describe('tasks', () => {
     expect(await journal.complete(id, '2026-12-28', '15:00')).toBe(false)
     expect(await journal.tasks()).toHaveLength(1)
   })
+})
+
+describe('a task whose words start with an issue number', () => {
+  it.each([
+    ['#acme #42 Fix login', '#42 Fix login'],
+    ['#acme #42', '#42'],
+    ['#42: fix login #acme', '#42: fix login'],
+  ])('keeps its project and its words, added as "%s"', async (line, text) => {
+    const kept = { text, project: 'acme' }
+    const id = await add(`[] ${line}`)
+    const [task] = await journal.tasks()
+    expect(task).toMatchObject(kept)
+
+    await journal.editTask(id, { ...task, details: 'Ask Rui.' })
+    expect(await journal.tasks()).toMatchObject([{ ...kept, details: 'Ask Rui.' }])
+    await journal.editTask(id, { ...task, schedule: { date: '2026-12-29', time: null, repeat: null } })
+    expect(await journal.tasks()).toMatchObject([{ ...kept, schedule: { date: '2026-12-29' } }])
+
+    await complete(id)
+    const [done] = await journal.log('2026-12-28', '2026-12-28')
+    expect(done).toMatchObject({ kind: 'task', ...kept })
+    await journal.undo(done)
+    expect(await journal.tasks()).toMatchObject([kept])
+  })
+
+  it('leaves both in the log when it repeats and is deleted', async () => {
+    const id = await add('[] #acme #42 Fix login every day')
+    await complete(id)
+    await journal.remove('task', id)
+    expect(await journal.log('2026-12-28', '2026-12-28')).toMatchObject([
+      { kind: 'note', text: '#42 Fix login', project: 'acme' },
+    ])
+  })
+})
+
+it.each([
+  ['Fix login #acme', 'Fix login', 'acme'],
+  ['Fix login', 'Fix login', null],
+  ['Close #42 for good #acme', 'Close #42 for good', 'acme'],
+  ['#42: fix login #acme', '#42: fix login', 'acme'],
+  // Which one was meant cannot be told any more.
+  ['#42 Fix login #acme', 'Fix login #acme', '42'],
+])('reads a task stored earlier as "%s", also after it is saved again', async (line, text, project) => {
+  await database.write([
+    {
+      sql: 'INSERT INTO tasks (id, description, created_at) VALUES (?, ?, ?)',
+      params: ['earlier', line, now.toISOString()],
+    },
+  ])
+  const [task] = await journal.tasks()
+  expect(task).toMatchObject({ text, project })
+  await journal.editTask('earlier', { ...task, details: 'Ask Rui.' })
+  expect(await journal.tasks()).toMatchObject([{ text, project, details: 'Ask Rui.' }])
 })
 
 describe('repeating tasks', () => {

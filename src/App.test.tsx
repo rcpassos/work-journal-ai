@@ -261,6 +261,39 @@ it('edits a note as its line', async () => {
   expect(await section('Done').findByRole('button', { name: /^Fixed login/ })).toBeTruthy()
 })
 
+it('keeps the project of a task that starts with an issue number when only its description changes', async () => {
+  await add('[] #acme #42 Fix login')
+  open()
+  await userEvent.click(await screen.findByRole('button', { name: /^#42 Fix login/ }))
+  expect((field('Task') as HTMLInputElement).value).toBe('#acme #42 Fix login')
+  await userEvent.type(field('Description'), 'Ask Rui.')
+  await save()
+  await waitFor(async () =>
+    expect(await journal.tasks()).toMatchObject([
+      { text: '#42 Fix login', project: 'acme', details: 'Ask Rui.' },
+    ]),
+  )
+})
+
+it('keeps the project of a note that starts with an issue number when its words change', async () => {
+  await add('#acme #42 Fixed logn')
+  open()
+  await userEvent.click(await screen.findByRole('button', { name: /^#42 Fixed logn/ }))
+  await userEvent.type(screen.getByRole('textbox', { name: 'Edit #42 Fixed logn' }), ' again{Enter}')
+  await waitFor(async () =>
+    expect(await journal.log(today, today)).toMatchObject([{ text: '#42 Fixed logn again', project: 'acme' }]),
+  )
+})
+
+it('makes a task of a note that starts with an issue number, under the same project', async () => {
+  await add('#acme #42 Fix login')
+  open()
+  await userEvent.click(await screen.findByRole('button', { name: 'Make #42 Fix login a task' }))
+  await waitFor(async () =>
+    expect(await journal.tasks()).toMatchObject([{ text: '#42 Fix login', project: 'acme' }]),
+  )
+})
+
 it('asks before deleting', async () => {
   await add('Mistake')
   open()

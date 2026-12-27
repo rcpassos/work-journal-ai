@@ -50,17 +50,24 @@ const TYPED_TASK = /^(?:(?:- ?)?\[ ?\]|(?:task|todo|to-do|tarefa):) ?/
 const SPOKEN_TASK =
   /^(?:(?:- ?)?\[ ?\]|(?:nova tarefa|tarefa|new task|task|to-do|todo|to do|lembrete|reminder)[:,.]?|(?:lembra-me|lembrar-me|lembrar|lembre-me|me lembra|me lembre)(?: de| que| para)?|remind me(?: to)?)(?: |$)/
 
-/** `#name` as the first or the last word. Anywhere else it is just text. */
+const FIRST = /^#(?<project>[\w-]+)(?: (?<rest>.*))?$/
+const LAST = /^(?<rest>.*) #(?<project>[\w-]+)$/
+
+/** `#name` as the first or the last word, in that order. Anywhere else it is just text. */
 export function splitProject(text: string): { text: string; project: string | null } {
-  const match = /^#([\w-]+)(?: (.*))?$/.exec(text) ?? /^(.*) #([\w-]+)$/.exec(text)
+  const match = FIRST.exec(text) ?? LAST.exec(text)
   if (match === null) return { text, project: null }
-  const [project, rest] = text.startsWith('#') ? [match[1], match[2] ?? ''] : [match[2], match[1]]
+  const { project, rest = '' } = match.groups!
   return { text: rest.trim(), project: project.toLowerCase() }
 }
 
-/** The other way round: the line `splitProject` reads this from. */
+/**
+ * The other way round: the line `splitProject` reads this from. The project goes
+ * last, unless the text starts with a `#name` that would be read before it.
+ */
 export function joinProject({ text, project }: { text: string; project: string | null }): string {
-  return project === null ? text : `${text} #${project}`
+  if (project === null) return text
+  return FIRST.test(text) ? `#${project} ${text}` : `${text} #${project}`
 }
 
 /** Lowercase without accents, one character for each in the original. */
