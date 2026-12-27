@@ -8,6 +8,8 @@ What things are called, in the code and on screen.
 
 **Task**: Something to do, in one line. It may have a schedule.
 
+**Description**: Longer text under a task. A note has none. The code says `details`, because the `description` column has always held the task's own line.
+
 **Schedule**: When a task is due: a date, a time if it has one, and how it repeats if it does. Always in local time, so 15:00 stays 15:00 when the Mac travels.
 
 **Occurrence**: One time round of a repeating task. Exactly one is open. The ones missed are skipped, never piled up.

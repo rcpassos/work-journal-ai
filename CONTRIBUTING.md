@@ -24,6 +24,7 @@ Quit the running one, then drag the new one to Applications. An app built on the
 | `src/journal/entry.ts` | Reads a typed or spoken line |
 | `src/journal/journal.ts` | Everything stored, and its rules |
 | `src/App.tsx` | The screen |
+| `src/TaskEditor.tsx` | Changing a task |
 | `src/desktop.ts` | What the screen asks of the Mac |
 | `src-tauri/src/lib.rs` | The Mac side: menu bar, hotkeys, dictation, links, updates |
 

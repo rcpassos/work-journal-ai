@@ -38,7 +38,9 @@ Fixed the login redirect #acme
 - Ticking a task off adds it to the day's log, so nothing is written twice.
 - A task with a time gets a macOS reminder, with a **Complete** button.
 - `#name` first or last files the line under a project. Tab completes one used before.
-- Click any line to change it. The moon moves a task to tomorrow.
+- Click a task to add a description or change when it is due and how it repeats. Click a note to change its line.
+- The moon moves a task to tomorrow.
+- Logged something you still have to do? Point at the note and press the list icon, or put `[]` in front of its line.
 - Go back a day to add what you forgot.
 - **Copy** puts a standup (your last working day and what is to do), or the day, week or month on screen, on the clipboard as Markdown.
 

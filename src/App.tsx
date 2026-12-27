@@ -91,7 +91,7 @@ export default function App({ journal, desktop }: { journal: Journal; desktop: D
   // Opening the window is enough to start typing.
   useEffect(() => {
     const focus = () => {
-      if (!(document.activeElement instanceof HTMLInputElement)) line.current?.focus()
+      if (!document.activeElement?.closest('input, form')) line.current?.focus()
     }
     window.addEventListener('focus', focus)
     return () => window.removeEventListener('focus', focus)
@@ -211,7 +211,7 @@ export default function App({ journal, desktop }: { journal: Journal; desktop: D
       onComplete={() =>
         run(() => journal.complete(task.id, task.schedule?.date ?? null, task.schedule?.time ?? null))
       }
-      onEdit={(entry) => run(() => journal.editTask(task.id, entry))}
+      onEdit={(change) => run(() => journal.editTask(task.id, change))}
       onRemove={() => run(() => journal.remove('task', task.id))}
     />
   )
@@ -222,7 +222,14 @@ export default function App({ journal, desktop }: { journal: Journal; desktop: D
       projects={projects}
       added={item.id === added}
       onUndo={() => run(() => journal.undo(item))}
-      onEdit={(entry) => run(() => journal.editNote(item.id, entry))}
+      onEdit={(entry) =>
+        run(async () => {
+          if (entry.kind === 'note') return journal.editNote(item.id, entry)
+          await journal.makeTask(item.id, entry)
+          setAdded(item.id)
+          setMessage('Now a task.')
+        })
+      }
       onRemove={() => run(() => journal.remove(item.kind, item.id))}
     />
   )

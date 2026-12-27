@@ -1,0 +1,266 @@
+import { useEffect, useRef, useState } from 'react'
+import { Plus, X, type LucideIcon } from 'lucide-react'
+import { dayOf, weekdayOf } from './journal/days'
+import { joinProject, splitProject } from './journal/entry'
+import type { Task, TaskChange } from './journal/journal'
+import { formatSchedule, settle, type RepeatUnit } from './journal/schedule'
+import { completeProject, suggestion } from './projects'
+
+const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
+
+const FIELD = 'rounded border border-line bg-page px-2 py-1 outline-none focus:border-amber'
+
+/** Everything about a task, in place of its row. */
+export function TaskEditor({
+  task,
+  projects,
+  onSave,
+  onCancel,
+}: {
+  task: Task
+  projects: string[]
+  onSave: (change: TaskChange) => void
+  onCancel: () => void
+}) {
+  const now = new Date()
+  const today = dayOf(now)
+  const [title, setTitle] = useState(() => joinProject(task))
+  const [details, setDetails] = useState(task.details ?? '')
+  // Null has no field: macOS fills an empty one with today, as if it were set.
+  const [date, setDate] = useState(task.schedule?.date ?? null)
+  const [time, setTime] = useState(task.schedule?.time ?? null)
+  const [unit, setUnit] = useState<RepeatUnit | ''>(task.schedule?.repeat?.unit ?? '')
+  const [interval, setInterval] = useState(String(task.schedule?.repeat?.interval ?? 1))
+  const [weekdays, setWeekdays] = useState(task.schedule?.repeat?.weekdays ?? [])
+
+  // Save stays in sight, also when more fields push it down.
+  const dated = date !== null
+  const timed = time !== null
+  const form = useRef<HTMLFormElement>(null)
+  useEffect(() => {
+    // In braces: newer browsers return a promise, which React would call to clean up.
+    form.current?.scrollIntoView({ block: 'nearest' })
+  }, [unit, dated, timed])
+
+  const said = splitProject(title.replace(/\s+/g, ' ').trim())
+  const schedule = settle(
+    {
+      date: date || undefined,
+      time: time || null,
+      repeat:
+        unit === ''
+          ? null
+          : {
+              unit,
+              // Half typed, it may be empty or 0, and a series has to move on.
+              interval: Math.min(99, Math.max(1, Math.trunc(Number(interval)))),
+              weekdays: unit === 'week' ? weekdays : [],
+            },
+    },
+    now,
+  )
+
+  function changeDate(changed: string) {
+    // Weekly on the day it was due moves along with that day.
+    if (changed !== '' && date && weekdays.join() === String(weekdayOf(date))) {
+      setWeekdays([weekdayOf(changed)])
+    }
+    setDate(changed)
+  }
+
+  function changeUnit(changed: RepeatUnit | '') {
+    setUnit(changed)
+    if (changed !== '' && date === null) setDate(today)
+    if (changed === 'week' && weekdays.length === 0) setWeekdays([weekdayOf(date || today)])
+  }
+
+  function toggle(weekday: number) {
+    const others = weekdays.filter((one) => one !== weekday)
+    if (others.length === weekdays.length) setWeekdays([...weekdays, weekday].sort())
+    else if (others.length > 0) setWeekdays(others)
+  }
+
+  return (
+    <form
+      ref={form}
+      aria-label={`Edit ${task.text}`}
+      className="scroll-mb-5 space-y-2"
+      onSubmit={(event) => {
+        event.preventDefault()
+        if (said.text !== '') onSave({ ...said, details: details.trim() || null, schedule })
+      }}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter' && event.metaKey) {
+          event.preventDefault()
+          event.currentTarget.requestSubmit()
+        }
+        if (event.key === 'Escape') {
+          event.preventDefault()
+          onCancel()
+        }
+      }}
+    >
+      <input
+        autoFocus
+        aria-label="Task"
+        className={`w-full ${FIELD}`}
+        value={title}
+        onChange={(event) => setTitle(event.target.value)}
+        onKeyDown={(event) => completeProject(event, title, projects, setTitle)}
+      />
+      <textarea
+        aria-label="Description"
+        placeholder="Add a description"
+        rows={Math.min(10, Math.max(2, details.split('\n').length))}
+        className={`block w-full resize-none placeholder:text-soft ${FIELD}`}
+        value={details}
+        onChange={(event) => setDetails(event.target.value)}
+      />
+
+      <Fields label="Due">
+        {date === null ? (
+          <TextButton icon={Plus} onClick={() => setDate(today)}>
+            Add date
+          </TextButton>
+        ) : (
+          <>
+            <input
+              type="date"
+              aria-label="Date"
+              min="2000-01-01"
+              max="2999-12-31"
+              className={FIELD}
+              value={date}
+              onChange={(event) => changeDate(event.target.value)}
+            />
+            {time === null ? (
+              <TextButton icon={Plus} onClick={() => setTime('09:00')}>
+                Add time
+              </TextButton>
+            ) : (
+              <>
+                <input
+                  type="time"
+                  aria-label="Time"
+                  className={FIELD}
+                  value={time}
+                  onChange={(event) => setTime(event.target.value)}
+                />
+                <TextButton icon={X} onClick={() => setTime(null)}>
+                  No time
+                </TextButton>
+              </>
+            )}
+            <TextButton
+              icon={X}
+              onClick={() => {
+                setDate(null)
+                setTime(null)
+                setUnit('')
+              }}
+            >
+              No date
+            </TextButton>
+          </>
+        )}
+      </Fields>
+
+      <Fields label="Repeat">
+        <select
+          aria-label="Repeat"
+          className={FIELD}
+          value={unit}
+          onChange={(event) => changeUnit(event.target.value as RepeatUnit | '')}
+        >
+          <option value="">Never</option>
+          <option value="day">Daily</option>
+          <option value="week">Weekly</option>
+          <option value="month">Monthly</option>
+          <option value="year">Yearly</option>
+        </select>
+        {unit !== '' && (
+          <label className="flex items-center gap-2 text-soft">
+            every
+            <input
+              type="number"
+              aria-label={`Number of ${unit}s between repeats`}
+              required
+              min={1}
+              max={99}
+              className={`w-14 text-ink ${FIELD}`}
+              value={interval}
+              onChange={(event) => setInterval(event.target.value)}
+            />
+            {interval === '1' ? unit : `${unit}s`}
+          </label>
+        )}
+      </Fields>
+
+      {unit === 'week' && (
+        <div role="group" aria-label="Weekdays" className="flex flex-wrap gap-1 pl-14">
+          {WEEKDAYS.map((name, index) => {
+            const on = weekdays.includes(index + 1)
+            return (
+              <button
+                key={name}
+                type="button"
+                aria-label={name}
+                aria-pressed={on}
+                className={`rounded border px-1.5 py-0.5 text-xs ${on ? 'border-transparent bg-amber text-black' : 'border-line text-soft hover:text-ink'}`}
+                onClick={() => toggle(index + 1)}
+              >
+                {name.slice(0, 3)}
+              </button>
+            )
+          })}
+        </div>
+      )}
+
+      <div className="flex items-center gap-2 pt-1">
+        <p role="status" className="min-w-0 flex-1 text-xs text-soft">
+          {suggestion(title, projects) ??
+            (schedule === null ? (
+              'No date'
+            ) : (
+              <span className="font-medium text-amber-ink">{formatSchedule(schedule, today)}</span>
+            ))}
+        </p>
+        <button type="button" className="rounded px-2 py-1 text-soft hover:text-ink" onClick={onCancel}>
+          Cancel
+        </button>
+        <button
+          disabled={said.text === ''}
+          className="rounded bg-amber px-3 py-1 font-medium text-black disabled:opacity-50"
+        >
+          Save
+        </button>
+      </div>
+    </form>
+  )
+}
+
+function Fields({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="flex items-baseline gap-2">
+      <span className="w-12 shrink-0 text-xs text-soft">{label}</span>
+      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">{children}</div>
+    </div>
+  )
+}
+
+function TextButton({
+  icon: Icon,
+  children,
+  ...props
+}: { icon: LucideIcon } & React.ComponentProps<'button'>) {
+  return (
+    <button
+      type="button"
+      className="flex items-center gap-0.5 rounded px-1 text-xs text-soft hover:text-ink"
+      {...props}
+    >
+      <Icon size={12} />
+      {children}
+    </button>
+  )
+}
