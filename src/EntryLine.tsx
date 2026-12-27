@@ -22,6 +22,23 @@ async function painted() {
   }
 }
 
+interface Line {
+  text: string
+  /** Unsaved texts that gave up the line to another, the latest last. */
+  waiting: string[]
+  /** A cancelled session is over, but Dictation may still write its last words. */
+  speech: 'off' | 'listening' | 'ending' | 'cancelled'
+}
+
+const isListening = ({ speech }: Line) => speech === 'listening' || speech === 'ending'
+
+/** Puts the latest waiting text back, unless the line is in use. */
+function bringBack(line: Line): Line {
+  const text = line.waiting.at(-1)
+  if (text === undefined || line.text !== '' || isListening(line)) return line
+  return { ...line, text, waiting: line.waiting.slice(0, -1) }
+}
+
 export interface EntryLineHandle {
   focus(): void
   listen(): void
@@ -42,40 +59,62 @@ export function EntryLine({
   startDictation: () => Promise<boolean>
   stopDictation: () => Promise<void>
 }) {
-  const [text, setText] = useState('')
-  const [speech, setSpeech] = useState<'off' | 'listening' | 'ending'>('off')
-  const cancelled = useRef(false)
-  const listening = speech !== 'off'
+  const [line, setLine] = useState<Line>({ text: '', waiting: [], speech: 'off' })
+  const { text, waiting, speech } = line
+  const listening = isListening(line)
   const [hint, setHint] = useState('')
   const input = useRef<HTMLInputElement>(null)
+  /** Changes when a session starts or ends, so that a late start can tell it is over. */
+  const session = useRef(0)
+  /** Whether a key is down that can change the text. Dictation presses none. */
+  const typing = useRef(false)
   const entry = parseEntry(text, new Date(), { spoken: listening })
+
+  function setText(text: string) {
+    setHint('')
+    setLine((line) => ({ ...line, text }))
+  }
 
   async function finish(spoken: boolean) {
     // Read from the field: Dictation may have changed it since the last render.
-    const said = cancelled.current ? '' : (input.current?.value ?? '')
+    const said = input.current?.value ?? ''
     const entry = parseEntry(said, new Date(), { spoken })
-    setSpeech('off')
     if (entry === null && !spoken) return
-    setText('')
-    if (entry !== null && !(await onAdd(entry, spoken))) setText((typed) => typed || said)
+    setHint('')
+    setLine((line) => ({ ...line, text: '', speech: spoken ? 'off' : line.speech }))
+    const saved = entry === null || (await onAdd(entry, spoken))
+    setLine((line) => bringBack(saved ? line : { ...line, waiting: [...line.waiting, said] }))
   }
 
   /** Starts listening, or finishes when it already is. */
   async function listen() {
-    if (listening) return stopListening()
-    cancelled.current = false
-    setText('')
+    if (listening) return stopListening('ending')
+    // Its last words would end up in the new session.
+    if (speech === 'cancelled') return
+    const started = ++session.current
     setHint('')
-    setSpeech('listening')
+    setLine(({ text, waiting }) => ({
+      text: '',
+      waiting: text === '' ? waiting : [...waiting, text],
+      speech: 'listening',
+    }))
     input.current?.focus()
     await painted()
-    if (!(await startDictation())) setHint('Dictation did not start. Press the microphone key to speak.')
+    if (started !== session.current) return
+    const starting = startDictation().catch((error: unknown) => {
+      console.error('could not start Dictation', error)
+      return false
+    })
+    if ((await starting) || started !== session.current) return
+    setHint('Dictation did not start. You can still type.')
+    setLine((line) => bringBack({ ...line, speech: 'off' }))
   }
 
-  // The field is saved and cleared only after Dictation has stopped: until then
-  // it holds on to its words, and puts them back.
-  function stopListening() {
-    setSpeech('ending')
+  // What was said is saved and cleared only after Dictation has stopped: until
+  // then it holds on to its words, and puts them back.
+  function stopListening(speech: 'ending' | 'cancelled') {
+    session.current++
+    setLine((line) => (speech === 'ending' ? { ...line, speech } : bringBack({ ...line, text: '', speech })))
     stopDictation().catch((error: unknown) => console.error('could not stop Dictation', error))
   }
   useImperativeHandle(ref, () => ({
@@ -91,9 +130,14 @@ export function EntryLine({
   useEffect(() => {
     if (speech === 'off') return
     const timer =
-      speech === 'ending'
-        ? setTimeout(() => void next.current.finish(true), SETTLE_MS)
-        : setTimeout(() => next.current.stopListening(), text.trim() === '' ? SILENCE_MS : PAUSE_MS)
+      speech === 'cancelled'
+        ? setTimeout(() => setLine((line) => ({ ...line, speech: 'off' })), SETTLE_MS)
+        : speech === 'ending'
+          ? setTimeout(() => void next.current.finish(true), SETTLE_MS)
+          : setTimeout(
+              () => next.current.stopListening('ending'),
+              text.trim() === '' ? SILENCE_MS : PAUSE_MS,
+            )
     return () => clearTimeout(timer)
   }, [speech, text])
 
@@ -110,19 +154,24 @@ export function EntryLine({
           placeholder={listening ? 'Listening…' : 'What did you do?  Start with [] for a task'}
           className="min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-soft"
           value={text}
-          onChange={(event) => setText(event.target.value)}
+          onChange={(event) => {
+            // The last words of a cancelled session. React puts the text back.
+            if (speech === 'cancelled' && !typing.current) return
+            setText(event.target.value)
+          }}
+          onKeyUp={() => (typing.current = false)}
           onKeyDown={(event) => {
+            typing.current = event.key !== 'Enter' && event.key !== 'Escape'
             if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
-              if (listening) stopListening()
+              if (listening) stopListening('ending')
               else void finish(false)
             }
-            if (event.key === 'Escape' && (text !== '' || listening)) {
+            if (event.key === 'Escape' && (text !== '' || speech !== 'off' || waiting.length > 0)) {
               event.preventDefault()
-              setText('')
-              if (listening) {
-                cancelled.current = true
-                stopListening()
-              }
+              setHint('')
+              if (listening) stopListening('cancelled')
+              // A second press in a row is still about what was being said.
+              else if (speech === 'off') setLine((line) => bringBack({ ...line, text: '' }))
             }
             completeProject(event, text, projects, setText)
           }}
@@ -138,12 +187,15 @@ export function EntryLine({
         </button>
       </div>
       <p id="entry-hint" className="min-h-5 px-3 pt-1 text-xs text-soft">
-        {suggestion(text, projects) ??
-          (entry?.kind === 'task' ? (
-            <Understood entry={entry} />
-          ) : listening ? (
-            hint || 'Saves when you stop talking. Esc cancels.'
-          ) : null)}
+        {hint ||
+          (suggestion(text, projects) ??
+            (entry?.kind === 'task' ? (
+              <Understood entry={entry} />
+            ) : listening ? (
+              'Saves when you stop talking. Esc cancels.'
+            ) : waiting.length > 0 ? (
+              'Your other text is kept. It comes back when you save this, or press Esc.'
+            ) : null))}
       </p>
     </div>
   )
