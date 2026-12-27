@@ -18,6 +18,8 @@ export interface Desktop {
   hideWindow(): Promise<void>
   /** Answers whether macOS has Dictation to start. */
   startDictation(): Promise<boolean>
+  /** Does nothing when Dictation is not listening. */
+  stopDictation(): Promise<void>
   copy(text: string): Promise<void>
   /** Answers whether macOS may show them. */
   syncReminders(reminders: Reminder[]): Promise<boolean>
@@ -43,6 +45,7 @@ export const desktop: Desktop = {
   },
   hideWindow: () => invoke('hide_window'),
   startDictation: () => invoke('start_dictation'),
+  stopDictation: () => invoke('stop_dictation'),
   copy: (text) => writeText(text),
   syncReminders: (reminders) => invoke('sync_reminders', { reminders }),
   backUp: () => invoke('back_up'),

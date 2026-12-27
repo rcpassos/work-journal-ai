@@ -212,6 +212,9 @@ function Row({
                 <button
                   autoFocus
                   className="rounded px-1 text-xs leading-5 font-medium text-danger"
+                  // WebKit takes focus from a pressed button, and the blur would
+                  // remove this one before its click.
+                  onMouseDown={(event) => event.preventDefault()}
                   onBlur={() => setRemoving(false)}
                   onClick={onRemove}
                 >

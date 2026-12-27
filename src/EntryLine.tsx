@@ -7,7 +7,7 @@ import { completeProject, suggestion } from './projects'
 
 /** A pause this long after the last word means the entry is finished. */
 const PAUSE_MS = 2500
-/** Dictation settles its last words once the field loses focus. */
+/** Dictation may still correct its last words after it is told to stop. */
 const SETTLE_MS = 400
 /** Stop waiting for someone who never started talking. */
 const SILENCE_MS = 20_000
@@ -32,68 +32,70 @@ export function EntryLine({
   ref,
   projects,
   onAdd,
-  onDictate,
+  startDictation,
+  stopDictation,
 }: {
   ref: Ref<EntryLineHandle>
   projects: string[]
   /** Answers whether it was saved. */
   onAdd: (entry: Entry, spoken: boolean) => Promise<boolean>
-  onDictate: () => Promise<boolean>
+  startDictation: () => Promise<boolean>
+  stopDictation: () => Promise<void>
 }) {
   const [text, setText] = useState('')
-  const [listening, setListening] = useState(false)
+  const [speech, setSpeech] = useState<'off' | 'listening' | 'ending'>('off')
+  const cancelled = useRef(false)
+  const listening = speech !== 'off'
   const [hint, setHint] = useState('')
   const input = useRef<HTMLInputElement>(null)
   const entry = parseEntry(text, new Date(), { spoken: listening })
 
   async function finish(spoken: boolean) {
     // Read from the field: Dictation may have changed it since the last render.
-    const said = input.current?.value ?? ''
+    const said = cancelled.current ? '' : (input.current?.value ?? '')
     const entry = parseEntry(said, new Date(), { spoken })
-    setListening(false)
-    if (entry === null) return
+    setSpeech('off')
+    if (entry === null && !spoken) return
     setText('')
-    if (!(await onAdd(entry, spoken))) setText((typed) => typed || said)
+    if (entry !== null && !(await onAdd(entry, spoken))) setText((typed) => typed || said)
   }
 
+  /** Starts listening, or finishes when it already is. */
   async function listen() {
+    if (listening) return stopListening()
+    cancelled.current = false
     setText('')
     setHint('')
-    setListening(true)
+    setSpeech('listening')
     input.current?.focus()
     await painted()
-    if (!(await onDictate())) setHint('Dictation did not start. Press the microphone key to speak.')
+    if (!(await startDictation())) setHint('Dictation did not start. Press the microphone key to speak.')
+  }
+
+  // The field is saved and cleared only after Dictation has stopped: until then
+  // it holds on to its words, and puts them back.
+  function stopListening() {
+    setSpeech('ending')
+    stopDictation().catch((error: unknown) => console.error('could not stop Dictation', error))
   }
   useImperativeHandle(ref, () => ({
     focus: () => input.current?.focus(),
     listen: () => void listen(),
   }))
 
-  // Saves by itself once the talking stops. Leaving the field is what ends
-  // Dictation, so that comes first.
-  const finisher = useRef(finish)
+  // Saves by itself once the talking stops.
+  const next = useRef({ finish, stopListening })
   useEffect(() => {
-    finisher.current = finish
+    next.current = { finish, stopListening }
   })
   useEffect(() => {
-    if (!listening) return
-    if (text.trim() === '') {
-      const timer = setTimeout(() => setListening(false), SILENCE_MS)
-      return () => clearTimeout(timer)
-    }
-    let settle: ReturnType<typeof setTimeout> | undefined
-    const pause = setTimeout(() => {
-      input.current?.blur()
-      settle = setTimeout(() => {
-        void finisher.current(true)
-        input.current?.focus()
-      }, SETTLE_MS)
-    }, PAUSE_MS)
-    return () => {
-      clearTimeout(pause)
-      clearTimeout(settle)
-    }
-  }, [listening, text])
+    if (speech === 'off') return
+    const timer =
+      speech === 'ending'
+        ? setTimeout(() => void next.current.finish(true), SETTLE_MS)
+        : setTimeout(() => next.current.stopListening(), text.trim() === '' ? SILENCE_MS : PAUSE_MS)
+    return () => clearTimeout(timer)
+  }, [speech, text])
 
   return (
     <div>
@@ -110,18 +112,24 @@ export function EntryLine({
           value={text}
           onChange={(event) => setText(event.target.value)}
           onKeyDown={(event) => {
-            if (event.key === 'Enter' && !event.nativeEvent.isComposing) void finish(listening)
+            if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+              if (listening) stopListening()
+              else void finish(false)
+            }
             if (event.key === 'Escape' && (text !== '' || listening)) {
               event.preventDefault()
               setText('')
-              setListening(false)
+              if (listening) {
+                cancelled.current = true
+                stopListening()
+              }
             }
             completeProject(event, text, projects, setText)
           }}
         />
         <button
           aria-label="Speak an entry"
-          title="Speak an entry"
+          title={listening ? 'Stop and save' : 'Speak an entry'}
           aria-pressed={listening}
           className={`rounded-full p-1.5 ${listening ? 'animate-pulse bg-amber text-black' : 'text-soft hover:text-ink'}`}
           onClick={() => void listen()}

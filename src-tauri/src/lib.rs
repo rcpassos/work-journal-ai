@@ -81,6 +81,7 @@ pub fn run() {
             take_inbox,
             hide_window,
             start_dictation,
+            stop_dictation,
             write_journal,
             back_up,
             sync_reminders,
@@ -191,6 +192,27 @@ fn start_dictation() -> bool {
     }
     #[cfg(not(target_os = "macos"))]
     false
+}
+
+/// Stops Dictation if it is listening. macOS has one switch behind both of its
+/// actions, so asking it to stop when it already has would start it again. A menu
+/// item shows which one it would be: macOS gives it that action when it validates
+/// it, as it does for Edit > Stop Dictation.
+#[tauri::command]
+fn stop_dictation() {
+    #[cfg(target_os = "macos")]
+    unsafe {
+        use objc2::{class, msg_send, rc::Retained, runtime::{AnyObject, Sel}, sel};
+        let app: Retained<AnyObject> = msg_send![class!(NSApplication), sharedApplication];
+        let item: Retained<AnyObject> = msg_send![class!(NSMenuItem), new];
+        let _: () = msg_send![&*item, setAction: sel!(startDictation:)];
+        let _: bool = msg_send![&*app, validateMenuItem: &*item];
+        let action: Option<Sel> = msg_send![&*item, action];
+        if action == Some(sel!(stopDictation:)) {
+            let nobody = std::ptr::null::<AnyObject>();
+            let _: bool = msg_send![&*app, sendAction: sel!(stopDictation:), to: nobody, from: nobody];
+        }
+    }
 }
 
 /// `workjournal://add?text=…` adds an entry and `workjournal://speak` listens

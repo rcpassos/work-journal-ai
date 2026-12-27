@@ -2,6 +2,12 @@
 
 What changed in each released version, newest first. Every `vX.Y.Z` section here is published verbatim as that release's notes, so each bullet is a plain sentence, with no Markdown emphasis. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing).
 
+## Unreleased
+
+- The second click of deleting a note or a task works again.
+- A spoken entry no longer stays in the line after it is saved: Dictation is stopped first.
+- Press the microphone or the speaking hotkey again to stop and save right away.
+
 ## 0.23.0 — 2026-12-27
 
 - Click a task to add a description and to change its date, time and repeat with pickers.
