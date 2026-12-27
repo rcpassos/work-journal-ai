@@ -249,6 +249,32 @@ it('finds things and goes to their day', async () => {
   expect(screen.getByRole('button', { name: 'Go to today' })).toBeTruthy()
 })
 
+it('finds a task by its line, project and description, and by nothing it lacks', async () => {
+  await add('[] Pay rent')
+  await add('[] Read issue #12 again')
+  const untagged = await add('[] Fix null pointer')
+  await journal.editTask(untagged, { text: 'Fix null pointer', project: null, details: 'Ask Rui.', schedule: null })
+  const tagged = await add('[] Send invoice')
+  await journal.editTask(tagged, { text: 'Send invoice', project: 'acme', details: 'Null VAT.', schedule: null })
+  open()
+  await screen.findByText('Pay rent')
+  const found = (term: string) => {
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: term } })
+    return screen
+      .queryAllByRole('checkbox')
+      .map((box) => box.getAttribute('aria-label')!.replace('Complete ', ''))
+      .sort()
+  }
+  expect(found('#')).toEqual(['Read issue #12 again', 'Send invoice'])
+  expect(found('null')).toEqual(['Fix null pointer', 'Send invoice'])
+  expect(found('#null')).toEqual([])
+  expect(found('RENT')).toEqual(['Pay rent'])
+  expect(found('#Acme')).toEqual(['Send invoice'])
+  expect(found('invoice #acme null vat')).toEqual(['Send invoice'])
+  expect(found('ask rui')).toEqual(['Fix null pointer'])
+  expect(found('pointer ask')).toEqual([])
+})
+
 it('copies a standup', async () => {
   await add('Fixed login', shiftDay(today, -1))
   await add('[] Send invoice')

@@ -8,6 +8,7 @@ What changed in each released version, newest first. Every `vX.Y.Z` section here
 - Typed entries save again after a spoken one is cancelled with Escape.
 - When a spoken entry cannot be saved, its text returns to the line and what you were typing is kept behind it.
 - When Dictation does not start, the line goes straight back to typing and says so.
+- Searching for # or null no longer finds tasks that have no project or description.
 
 ## 0.23.1 — 2026-12-27
 
