@@ -2,6 +2,11 @@
 
 What changed in each released version, newest first. Every `vX.Y.Z` section here is published verbatim as that release's notes, so each bullet is a plain sentence, with no Markdown emphasis. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing).
 
+## Unreleased
+
+- The journal is now backed up once on every day of your own calendar. A day could be missed when the app stayed open past midnight.
+- A backup that fails, or is missed while the Mac sleeps, is made the next time the app can.
+
 ## 0.23.1 — 2026-12-27
 
 - The second click of deleting a note or a task works again.

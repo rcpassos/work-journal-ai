@@ -97,9 +97,20 @@ export default function App({ journal, desktop }: { journal: Journal; desktop: D
     return () => window.removeEventListener('focus', focus)
   }, [])
 
+  // Asked again and again, which covers a new day, a Mac that was asleep, and an
+  // attempt that failed. Nothing happens once the day has its backup.
   useEffect(() => {
-    desktop.backUp().catch((error: unknown) => console.error('no backup today', error))
-  }, [desktop, today])
+    const backUp = () => {
+      desktop.backUp().catch((error: unknown) => console.error('no backup today', error))
+    }
+    backUp()
+    const timer = setInterval(backUp, 30_000)
+    window.addEventListener('focus', backUp)
+    return () => {
+      clearInterval(timer)
+      window.removeEventListener('focus', backUp)
+    }
+  }, [desktop])
 
   const reminders = loaded === null ? null : JSON.stringify(remindersFor(loaded.tasks, new Date()))
   useEffect(() => {

@@ -384,7 +384,8 @@ async fn pool(databases: &DbInstances) -> Result<sqlx::SqlitePool, String> {
     }
 }
 
-/// Copies the journal into the `backups` folder beside it, once a day.
+/// Copies the journal into the `backups` folder beside it, once a day. The
+/// window asks often, and is told of a failure so that it can ask again.
 #[tauri::command]
 async fn back_up(app: AppHandle, databases: State<'_, DbInstances>) -> Result<(), String> {
     let directory = app
