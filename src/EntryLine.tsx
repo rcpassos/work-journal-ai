@@ -12,6 +12,16 @@ const SETTLE_MS = 400
 /** Stop waiting for someone who never started talking. */
 const SILENCE_MS = 20_000
 
+/**
+ * WebKit tells macOS which field has focus only when it next paints. Dictation
+ * started before that finds no field and gives up, though macOS says it started.
+ */
+async function painted() {
+  for (let frame = 0; frame < 2; frame++) {
+    await new Promise((resolve) => requestAnimationFrame(resolve))
+  }
+}
+
 export interface EntryLineHandle {
   focus(): void
   listen(): void
@@ -51,6 +61,7 @@ export function EntryLine({
     setHint('')
     setListening(true)
     input.current?.focus()
+    await painted()
     if (!(await onDictate())) setHint('Dictation did not start. Press the microphone key to speak.')
   }
   useImperativeHandle(ref, () => ({
