@@ -125,10 +125,13 @@ impl Reminders {
         }
         // Without this one, answers end when macOS drops the last of the others.
         drop(answer);
-        reminders
-            .iter()
-            .map(|_| hear(&answers, deadline))
-            .fold(Ok(()), |all, one| all.and(one))
+        let mut all = Ok(());
+        // Every one is waited for, so that nothing lands after a newer request
+        // has cleared what is pending.
+        for _ in reminders {
+            all = all.and(hear(&answers, deadline));
+        }
+        all
     }
 }
 
