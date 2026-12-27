@@ -299,6 +299,32 @@ it('finds things and goes to their day', async () => {
   expect(screen.getByRole('button', { name: 'Go to today' })).toBeTruthy()
 })
 
+it('finds a task by its line, project and description, and by nothing it lacks', async () => {
+  await add('[] Pay rent')
+  await add('[] Read issue #12 again')
+  const untagged = await add('[] Fix null pointer')
+  await journal.editTask(untagged, { text: 'Fix null pointer', project: null, details: 'Ask Rui.', schedule: null })
+  const tagged = await add('[] Send invoice')
+  await journal.editTask(tagged, { text: 'Send invoice', project: 'acme', details: 'Null VAT.', schedule: null })
+  open()
+  await screen.findByText('Pay rent')
+  const found = (term: string) => {
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: term } })
+    return screen
+      .queryAllByRole('checkbox')
+      .map((box) => box.getAttribute('aria-label')!.replace('Complete ', ''))
+      .sort()
+  }
+  expect(found('#')).toEqual(['Read issue #12 again', 'Send invoice'])
+  expect(found('null')).toEqual(['Fix null pointer', 'Send invoice'])
+  expect(found('#null')).toEqual([])
+  expect(found('RENT')).toEqual(['Pay rent'])
+  expect(found('#Acme')).toEqual(['Send invoice'])
+  expect(found('invoice #acme null vat')).toEqual(['Send invoice'])
+  expect(found('ask rui')).toEqual(['Fix null pointer'])
+  expect(found('pointer ask')).toEqual([])
+})
+
 it('copies a standup', async () => {
   await add('Fixed login', shiftDay(today, -1))
   await add('[] Send invoice')
@@ -436,4 +462,27 @@ it('adds what a Siri Shortcut heard', async () => {
   open()
   send({ kind: 'add', text: 'Corrigi o erro do login.' })
   expect(await section('Done').findByText('Corrigi o erro do login')).toBeTruthy()
+})
+
+it('asks for a backup when it opens and whenever the window comes back', async () => {
+  open()
+  expect(desktop.backUp).toHaveBeenCalledTimes(1)
+  act(() => void window.dispatchEvent(new Event('focus')))
+  expect(desktop.backUp).toHaveBeenCalledTimes(2)
+})
+
+it('asks again after a failed backup, and once the Mac has slept past midnight', async () => {
+  vi.useFakeTimers({ now: new Date(2026, 6, 6, 9) })
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  desktop.backUp.mockRejectedValueOnce(new Error('disk full'))
+  open()
+  expect(desktop.backUp).toHaveBeenCalledTimes(1)
+  await pass(30_000)
+  expect(desktop.backUp).toHaveBeenCalledTimes(2)
+
+  // Asleep, no timer runs. The window has focus throughout, so none arrives.
+  vi.setSystemTime(new Date(2026, 6, 7, 8))
+  desktop.backUp.mockClear()
+  await pass(30_000)
+  expect(desktop.backUp).toHaveBeenCalled()
 })

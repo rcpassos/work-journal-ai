@@ -97,9 +97,20 @@ export default function App({ journal, desktop }: { journal: Journal; desktop: D
     return () => window.removeEventListener('focus', focus)
   }, [])
 
+  // Asked again and again, which covers a new day, a Mac that was asleep, and an
+  // attempt that failed. Nothing happens once the day has its backup.
   useEffect(() => {
-    desktop.backUp().catch((error: unknown) => console.error('no backup today', error))
-  }, [desktop, today])
+    const backUp = () => {
+      desktop.backUp().catch((error: unknown) => console.error('no backup today', error))
+    }
+    backUp()
+    const timer = setInterval(backUp, 30_000)
+    window.addEventListener('focus', backUp)
+    return () => {
+      clearInterval(timer)
+      window.removeEventListener('focus', backUp)
+    }
+  }, [desktop])
 
   const reminders = loaded === null ? null : JSON.stringify(remindersFor(loaded.tasks, new Date()))
   useEffect(() => {
@@ -286,9 +297,7 @@ export default function App({ journal, desktop }: { journal: Journal; desktop: D
         {searching ? (
           <Results
             items={found}
-            tasks={tasks.filter((task) =>
-              `${task.text} #${task.project} ${task.details}`.toLowerCase().includes(term.trim().toLowerCase()),
-            )}
+            tasks={tasks.filter((task) => searchable(task).includes(term.trim().toLowerCase()))}
             today={today}
             taskRow={taskRow}
             onOpen={(opened) => {
@@ -352,6 +361,14 @@ export default function App({ journal, desktop }: { journal: Journal; desktop: D
       </footer>
     </div>
   )
+}
+
+/**
+ * What an open task is searched by. With no project, a line break keeps a search,
+ * which is one line, from running from the task's line into its description.
+ */
+function searchable({ text, project, details }: Task): string {
+  return `${text}${project === null ? '\n' : ` #${project} `}${details ?? ''}`.toLowerCase()
 }
 
 function Section({ title, empty, children }: { title: string; empty: React.ReactNode; children: React.ReactNode }) {
