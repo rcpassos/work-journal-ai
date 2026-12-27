@@ -59,23 +59,39 @@ function writeBundle(folder: string, version: string, bundle: Bundle = {}) {
 }
 
 /** What the release holds. */
-function publish(bundle?: Bundle) {
+function publish(bundle?: Bundle, version = 'new') {
   const folder = mkdtempSync(path.join(root, 'release-'))
-  writeBundle(folder, 'new', bundle)
+  writeBundle(folder, version, bundle)
   execFileSync('/usr/bin/tar', ['-czf', path.join(root, 'app.tar.gz'), '-C', folder, '.'])
 }
 
 const alreadyInstalled = () => writeBundle(applications, 'old')
 
-type Run = { fail?: RegExp; signal?: string; script?: string }
+// The moves, as the stub sees them.
+const aside = /^mv .*\.previous$/
+const unopenedAside = /^mv .*\/unopened$/
+const intoPlace = /^mv .*\/\.work-journal.*\.app$/
+const back = /^mv .*\.previous .*\.app$/
+const discard = /^mv .*\.previous .*\/\.work-journal/
 
-/** `signal` arrives once the installed app has been moved aside. */
-function install({ fail = /^$/, signal = '', script = installer() }: Run = {}) {
+type Run = { fail?: RegExp; signal?: string; after?: RegExp; script?: string }
+
+/** `signal` arrives once the move matching `after` is done. */
+function install({ fail = /^$/, signal = '', after = aside, script = installer() }: Run = {}) {
   writeFileSync(log, '')
   const { status, stderr } = spawnSync('/bin/bash', [], {
     input: script,
     encoding: 'utf8',
-    env: { PATH: bin, HOME: root, TMPDIR: root, LOG: log, FAIL: fail.source, SIGNAL: signal, ROOT: root },
+    env: {
+      PATH: bin,
+      HOME: root,
+      TMPDIR: root,
+      LOG: log,
+      FAIL: fail.source,
+      SIGNAL: signal,
+      AFTER: after.source,
+      ROOT: root,
+    },
   })
   const calls = readFileSync(log, 'utf8').split('\n').filter((call) => call && !call.startsWith('plutil'))
   return { status, stderr, calls, commands: calls.map((call) => call.split(' ')[0]) }
@@ -83,11 +99,6 @@ function install({ fail = /^$/, signal = '', script = installer() }: Run = {}) {
 
 const version = (name = app) => readFileSync(path.join(applications, name, 'Contents/MacOS/app'), 'utf8')
 const installed = () => readdirSync(applications)
-
-// The three moves, as the stub sees them.
-const aside = /^mv .*\.previous$/
-const intoPlace = /^mv .*\/\.work-journal/
-const back = /^mv .*\.previous .*\.app$/
 
 beforeAll(() => {
   bin = mkdtempSync(path.join(tmpdir(), 'install-test-bin-'))
@@ -100,7 +111,7 @@ beforeAll(() => {
   stub(
     'mv',
     `/bin/mv "$@" || exit 1
-     [[ -z $SIGNAL || $call != *.previous ]] || kill -s "$SIGNAL" $PPID`,
+     [[ -z $SIGNAL || ! $call =~ $AFTER ]] || kill -s "$SIGNAL" $PPID`,
   )
   stub(
     'curl',
@@ -156,7 +167,7 @@ describe('installing', () => {
     expect(status).toBe(0)
     expect(version()).toBe('new')
     expect(installed()).toEqual([app])
-    expect(commands).toEqual(['curl', 'curl', 'tar', 'osascript', 'osascript', 'mv', 'mv', 'open'])
+    expect(commands).toEqual(['curl', 'curl', 'tar', 'osascript', 'osascript', 'mv', 'mv', 'open', 'mv'])
     expect(calls[3]).toContain('"com.pipecodes.work-journal"')
     expect(calls[4]).toContain('"com.rafaelpassos.work-journal"')
     expect(readFileSync(path.join(root, 'work-journal.db'), 'utf8')).toBe('the journal')
@@ -279,11 +290,62 @@ describe('after an installer that was killed between the two moves', () => {
   })
 })
 
-it('replaces a version kept from an earlier run instead of moving the app inside it', () => {
-  alreadyInstalled()
-  writeBundle(applications, 'older', { name: previous })
+describe('after a new version that did not open', () => {
+  beforeEach(() => {
+    alreadyInstalled()
+    install({ fail: /^open/ })
+    expect(version()).toBe('new')
+    expect(version(previous)).toBe('old')
+    publish({}, 'newer')
+  })
 
-  expect(install({ fail: intoPlace }).status).toBe(1)
-  expect(version()).toBe('old')
-  expect(installed()).toEqual([app])
+  it('still keeps the original when the next one does not open either', () => {
+    const { status, stderr } = install({ fail: /^open/ })
+
+    expect(status).toBe(1)
+    expect(stderr).toContain(`${applications}/${previous}`)
+    expect(version()).toBe('newer')
+    expect(version(previous)).toBe('old')
+    expect(installed()).toEqual([app, previous])
+  })
+
+  it('puts the original back when the next one cannot take its place', () => {
+    const { status, stderr } = install({ fail: intoPlace })
+
+    expect(status).toBe(1)
+    expect(stderr).toContain(`is back at ${applications}/${app}`)
+    expect(version()).toBe('old')
+    expect(installed()).toEqual([app])
+  })
+
+  it('leaves only the next one when it opens', () => {
+    expect(install().status).toBe(0)
+    expect(version()).toBe('newer')
+    expect(installed()).toEqual([app])
+  })
+
+  it('keeps both when the one that did not open cannot be moved aside', () => {
+    expect(install({ fail: unopenedAside }).status).toBe(1)
+    expect(version()).toBe('new')
+    expect(version(previous)).toBe('old')
+    expect(installed()).toEqual([app, previous])
+  })
+
+  it('keeps the original where it is, and says where, when it cannot be put back', () => {
+    const { status, stderr } = install({ fail: new RegExp(`${intoPlace.source}|${back.source}`) })
+
+    expect(status).toBe(1)
+    expect(stderr).toContain(`mv "${applications}/${previous}" "${applications}/${app}"`)
+    expect(version(previous)).toBe('old')
+    expect(installed()).toEqual([previous])
+  })
+
+  it.each([
+    ['the one that did not open is moved aside', unopenedAside, { [app]: 'old' }],
+    ['the next one takes its place', intoPlace, { [app]: 'newer', [previous]: 'old' }],
+    ['the next one opens and the original is discarded', discard, { [app]: 'newer' }],
+  ])('leaves whole versions when interrupted as %s', (_, after, left) => {
+    expect(install({ signal: 'INT', after }).status).toBe(1)
+    expect(Object.fromEntries(installed().map((name) => [name, version(name)]))).toEqual(left)
+  })
 })

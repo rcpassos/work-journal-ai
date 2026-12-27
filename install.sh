@@ -8,8 +8,8 @@ set -euo pipefail
 
 applications="/Applications"
 app="$applications/Work Journal.app"
-# The installed app, while the new one takes its place. It has no .app at the
-# end so that macOS does not take it for a second copy.
+# The version to go back to, kept until a new one has opened. It has no .app at
+# the end so that macOS does not take it for a second copy.
 previous="$app.previous"
 latest="https://github.com/rcpassos/work-journal-ai/releases/latest/download/latest.json"
 
@@ -60,16 +60,20 @@ main() {
   done
 
   if [ -e "$app" ]; then
-    rm -rf "$previous" && mv "$app" "$previous" || fail "could not move $app out of the way."
+    # With a version already kept, the app beside it was never seen to open.
+    aside="$previous"
+    [ ! -e "$previous" ] || aside="$staging/unopened"
+    mv "$app" "$aside" || fail "could not move $app out of the way."
   fi
   mv "$new" "$app" || fail "could not move the new version to $app."
 
   if ! open "$app"; then
-    [ ! -e "$previous" ] || echo "The version it replaced is still at $previous." >&2
+    [ ! -e "$previous" ] || echo "The version you had is still at $previous." >&2
     echo "Work Journal was installed at $app, but it did not open." >&2
     exit 1
   fi
-  rm -rf "$previous"
+  # Deleted with the staging folder, so that what is at $previous is always whole.
+  [ ! -e "$previous" ] || mv "$previous" "$staging/previous"
 }
 
 main
