@@ -54,6 +54,7 @@ objc2-foundation = { version = "0.3", features = [
 objc2-user-notifications = { version = "0.3", default-features = false, features = [
     "std",
     "block2",
+    "UNError",
     "UNUserNotificationCenter",
     "UNNotificationRequest",
     "UNNotificationContent",

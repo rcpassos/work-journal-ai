@@ -6,7 +6,7 @@ mod backup;
 mod former_home;
 mod reminders;
 
-use reminders::Reminder;
+use reminders::{Reminder, Reminders};
 use std::sync::Mutex;
 use tauri::{
     menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu},
@@ -76,6 +76,7 @@ pub fn run() {
                 .build(),
         )
         .manage(Inbox::default())
+        .manage(Reminders::default())
         .enable_macos_default_menu(false)
         .invoke_handler(tauri::generate_handler![
             take_inbox,
@@ -397,10 +398,24 @@ async fn back_up(app: AppHandle, databases: State<'_, DbInstances>) -> Result<()
 }
 
 /// Makes macOS hold exactly these reminders, asking for permission first if it
-/// never has. Answers whether it is allowed to show them.
-#[tauri::command(async)]
-fn sync_reminders(reminders: Vec<Reminder>) -> Result<bool, String> {
-    reminders::sync(&reminders)
+/// never has. Answers whether it is allowed to show them, and fails when it did
+/// not take them all. Calls can arrive in any order: the highest `order` wins.
+#[tauri::command]
+async fn sync_reminders(
+    app: AppHandle,
+    order: u64,
+    reminders: Vec<Reminder>,
+) -> Result<bool, String> {
+    // The permission prompt can stay open for minutes, and other commands need
+    // the threads this one would hold.
+    let sync = move || app.state::<Reminders>().sync(order, &reminders);
+    let result = tauri::async_runtime::spawn_blocking(sync)
+        .await
+        .unwrap_or_else(|error| Err(error.to_string()));
+    if let Err(error) = &result {
+        log::warn!("could not set every reminder: {error}");
+    }
+    result
 }
 
 /// The version there is to update to, if any.
