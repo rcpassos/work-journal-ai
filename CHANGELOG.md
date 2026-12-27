@@ -8,6 +8,9 @@ What changed in each released version, newest first. Every `vX.Y.Z` section here
 - Typed entries save again after a spoken one is cancelled with Escape.
 - When a spoken entry cannot be saved, its text returns to the line and what you were typing is kept behind it.
 - When Dictation does not start, the line goes straight back to typing and says so.
+- An entry that was saved no longer comes back to the line when only showing it fails, which invited saving it twice. The window says it could not refresh, and Refresh tries again.
+- Changing days quickly, or adding through Siri while another day is open, always ends with the right day and its latest entries on screen.
+- What went wrong or was done while the window was away, such as completing a task from its reminder, is still said when the window comes back.
 - Changing a repeating task to a day it was already done now says, before it is saved, which day it will be due instead.
 - Undoing a repeating task no longer erases that it was done when the task was changed in the meantime.
 - Searching for # or null no longer finds tasks that have no project or description.

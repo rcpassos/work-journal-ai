@@ -23,6 +23,10 @@ export default function App({ journal, desktop }: { journal: Journal; desktop: D
   const [day, setDay] = useState(today)
   const [term, setTerm] = useState('')
   const [loaded, setLoaded] = useState<Loaded | null>(null)
+  /** How many reads were asked for. Each new one takes over from the last. */
+  const [asked, setAsked] = useState(0)
+  /** Why the screen does not show the latest, when it does not. */
+  const [notRead, setNotRead] = useState<string | null>(null)
   const [found, setFound] = useState<LogItem[]>([])
   const [showLater, setShowLater] = useState(false)
   const [added, setAdded] = useState<string | null>(null)
@@ -32,30 +36,39 @@ export default function App({ journal, desktop }: { journal: Journal; desktop: D
   const line = useRef<EntryLineHandle>(null)
   const search = useRef<HTMLInputElement>(null)
 
-  const reload = useCallback(async () => {
-    const [tasks, log, projects] = await Promise.all([
-      journal.tasks(),
-      journal.log(day, day),
-      journal.projects(),
-    ])
-    setLoaded({ day, tasks, log, projects })
-  }, [journal, day])
+  // Whatever asks for a read, only the last to start may show its result, and
+  // that one is always of the day on screen.
+  useEffect(() => {
+    let stale = false
+    Promise.all([journal.tasks(), journal.log(day, day), journal.projects()]).then(
+      ([tasks, log, projects]) => {
+        if (stale) return
+        setLoaded({ day, tasks, log, projects })
+        setNotRead(null)
+      },
+      (error: unknown) => {
+        if (!stale) setNotRead(reason(error))
+      },
+    )
+    return () => {
+      stale = true
+    }
+  }, [journal, day, asked])
+  const reload = useCallback(() => setAsked((asked) => asked + 1), [])
 
-  /** Does something, shows its result, and says so when it fails. */
-  const run = useCallback(
-    async (action: () => Promise<unknown>): Promise<boolean> => {
-      setMessage('')
-      try {
-        await action()
-        await reload()
-        return true
-      } catch (error) {
-        setMessage(`That did not work: ${error instanceof Error ? error.message : String(error)}`)
-        return false
-      }
-    },
-    [reload],
-  )
+  /** Does something, says so when it fails, and answers whether it was done. */
+  async function run(action: () => Promise<unknown>): Promise<boolean> {
+    setMessage('')
+    try {
+      await action()
+    } catch (error) {
+      setMessage(`That did not work: ${reason(error)}`)
+      return false
+    }
+    // Apart from the action: one that is done stays done when this fails.
+    reload()
+    return true
+  }
 
   useEffect(() => {
     let stale = false
@@ -75,18 +88,21 @@ export default function App({ journal, desktop }: { journal: Journal; desktop: D
       const current = dayOf(new Date())
       setToday(current)
       if (current !== today && day === today) setDay(current)
-      else void run(async () => {})
+      else reload()
     }
-    refresh()
+    // What an action had to say stays until the window has been in front.
+    const leave = () => setMessage('')
     const timer = setInterval(() => {
       if (dayOf(new Date()) !== today) refresh()
     }, 30_000)
     window.addEventListener('focus', refresh)
+    window.addEventListener('blur', leave)
     return () => {
       clearInterval(timer)
       window.removeEventListener('focus', refresh)
+      window.removeEventListener('blur', leave)
     }
-  }, [run, day, today])
+  }, [reload, day, today])
 
   // Opening the window is enough to start typing.
   useEffect(() => {
@@ -344,6 +360,12 @@ export default function App({ journal, desktop }: { journal: Journal; desktop: D
         <span role="status" className="ml-auto">
           {message || (remindersOff && 'Reminders are off in System Settings › Notifications.')}
         </span>
+        {notRead !== null && (
+          <span role="alert" className="text-danger">
+            Could not refresh the screen: {notRead}
+            <CopyButton onClick={reload}>Refresh</CopyButton>
+          </span>
+        )}
         {update !== null && (
           <button
             className="rounded bg-amber px-2 py-0.5 font-medium text-black"
@@ -362,6 +384,8 @@ export default function App({ journal, desktop }: { journal: Journal; desktop: D
     </div>
   )
 }
+
+const reason = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
 /**
  * What an open task is searched by. With no project, a line break keeps a search,
