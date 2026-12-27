@@ -2,12 +2,12 @@
 
 What changed in each released version, newest first. Every `vX.Y.Z` section here is published verbatim as that release's notes, so each bullet is a plain sentence, with no Markdown emphasis. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing).
 
-## Unreleased
+## 0.23.0 — 2026-12-27
 
 - Click a task to add a description and to change its date, time and repeat with pickers.
 - A note can become a task: press the list icon beside it, or put [] in front of its line. A date at its end, such as tomorrow 15:00, becomes when it is due.
 - A repeating task with a date its repeat does not fall on now says, before it is saved, which day it will start.
-- Speaking an entry works again: the microphone button said it was listening, but macOS had not started.
+- Speaking an entry now works: the microphone button said it was listening, but macOS had not started.
 
 ## 0.22.0 — 2026-12-26
 
