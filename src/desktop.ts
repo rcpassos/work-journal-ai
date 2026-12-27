@@ -21,13 +21,23 @@ export interface Desktop {
   /** Does nothing when Dictation is not listening. */
   stopDictation(): Promise<void>
   copy(text: string): Promise<void>
-  /** Answers whether macOS may show them. */
+  /**
+   * Makes macOS hold these and no others. Answers whether it may show them, and
+   * fails when it did not take them all, or when newer ones took over.
+   */
   syncReminders(reminders: Reminder[]): Promise<boolean>
   backUp(): Promise<void>
   checkForUpdate(): Promise<string | null>
   /** Restarts the app when it is done. */
   installUpdate(): Promise<void>
 }
+
+/**
+ * Rises with every request for reminders, because they can reach the Mac side in
+ * another order. It starts from the clock to keep rising after a reload, which
+ * the Mac side does not notice.
+ */
+let order = 0
 
 export const desktop: Desktop = {
   onMessage(handle) {
@@ -47,7 +57,10 @@ export const desktop: Desktop = {
   startDictation: () => invoke('start_dictation'),
   stopDictation: () => invoke('stop_dictation'),
   copy: (text) => writeText(text),
-  syncReminders: (reminders) => invoke('sync_reminders', { reminders }),
+  syncReminders(reminders) {
+    order = Math.max(order + 1, Date.now())
+    return invoke('sync_reminders', { order, reminders })
+  },
   backUp: () => invoke('back_up'),
   checkForUpdate: () => invoke('check_for_update'),
   installUpdate: () => invoke('install_update'),

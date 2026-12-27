@@ -14,6 +14,9 @@ What changed in each released version, newest first. Every `vX.Y.Z` section here
 - Searching for # or null no longer finds tasks that have no project or description.
 - The journal is backed up on each day the app is used, by the Mac's own calendar. A day could be missed when the app stayed open past midnight.
 - A backup that fails, or is missed while the Mac sleeps, is made the next time the app can.
+- Completing a task, or moving it to another time, while macOS is still asking to allow notifications no longer leaves its old reminder behind.
+- When macOS does not take a reminder, the window says so and offers to try again. The task itself is saved either way.
+- Reminders are set as soon as you come back to the window after allowing them in System Settings.
 
 ## 0.23.1 — 2026-12-27
 

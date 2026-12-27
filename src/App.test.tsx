@@ -891,3 +891,90 @@ it('still says what failed while the window was away when it comes back', async 
   await act(async () => {})
   expect(screen.getByText('That did not work: disk full')).toBeTruthy()
 })
+
+/** Has every request to set the reminders wait for the answer the test gives. */
+function holdReminders() {
+  const held: { texts: string[]; answer: (allowed: boolean) => Promise<void>; fail: () => Promise<void> }[] = []
+  desktop.syncReminders.mockImplementation(
+    (reminders) =>
+      new Promise((resolve, reject) => {
+        held.push({
+          texts: reminders.map(({ text, time }) => `${text} ${time}`),
+          answer: (allowed) => act(async () => resolve(allowed)),
+          // Tauri rejects with the string a command failed with.
+          fail: () => act(async () => reject('too many')),
+        })
+      }),
+  )
+  return held
+}
+const remindersOff = () => screen.queryByText('Reminders are off in System Settings › Notifications.')
+const remindersFailed = () => screen.queryByText('Could not set every reminder: too many')
+const tomorrow = shiftDay(today, 1)
+
+it('says reminders are off only while macOS does not allow them', async () => {
+  await add(`[] Call Ana ${tomorrow} 15:00`)
+  const held = holdReminders()
+  open()
+  await waitFor(() => expect(held).toHaveLength(1))
+  await held[0].answer(false)
+  expect(remindersOff()).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
+
+  // They may have been allowed while the window was away.
+  await comeBack()
+  await waitFor(() => expect(held).toHaveLength(2))
+  await held[1].answer(true)
+  expect(remindersOff()).toBeNull()
+  await comeBack()
+  expect(held).toHaveLength(2)
+})
+
+it('keeps a change whose reminder fails, and tries again with the journal as it is then', async () => {
+  const held = holdReminders()
+  open()
+  await waitFor(() => expect(held).toHaveLength(1))
+  await held[0].answer(true)
+  await userEvent.type(entryLine(), `[[] Call Ana ${tomorrow} 15:00{Enter}`)
+  await waitFor(() => expect(held).toHaveLength(2))
+  await held[1].fail()
+  expect(remindersFailed()).toBeTruthy()
+  expect(remindersOff()).toBeNull()
+  expect(screen.queryByText(/That did not work/)).toBeNull()
+  expect(lineSays()).toBe('')
+  expect(await journal.tasks()).toHaveLength(1)
+
+  // Changed where the window could not see it.
+  await add(`[] Pay rent ${tomorrow} 16:00`)
+  await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
+  await waitFor(() => expect(held).toHaveLength(3))
+  expect(held[2].texts).toEqual(['Call Ana 15:00', 'Pay rent 16:00'])
+  await held[2].answer(true)
+  expect(remindersFailed()).toBeNull()
+  expect(await journal.tasks()).toHaveLength(2)
+})
+
+it.each<[string, (request: ReturnType<typeof holdReminders>[number]) => Promise<void>]>([
+  ['is not allowed', ({ answer }) => answer(false)],
+  ['fails', ({ fail }) => fail()],
+])('ignores an older request for reminders that %s after a newer one', async (_, end) => {
+  await add(`[] Call Ana ${tomorrow} 15:00`)
+  const held = holdReminders()
+  open()
+  await userEvent.click(await screen.findByRole('button', { name: 'Later (1)' }))
+  await userEvent.click(screen.getByRole('checkbox', { name: 'Complete Call Ana' }))
+  await waitFor(() => expect(held.map(({ texts }) => texts)).toEqual([['Call Ana 15:00'], []]))
+  await held[1].answer(true)
+  await end(held[0])
+  expect(remindersOff()).toBeNull()
+  expect(remindersFailed()).toBeNull()
+})
+
+it('leaves a task alone when the reminder answered is of its former time', async () => {
+  const id = await add(`[] Call Ana ${tomorrow} 16:00`)
+  open()
+  send({ kind: 'complete', id, date: tomorrow, time: '15:00' })
+  await act(async () => {})
+  expect(await journal.tasks()).toMatchObject([{ text: 'Call Ana', schedule: { time: '16:00' } }])
+  expect(await journal.log(today, today)).toEqual([])
+})

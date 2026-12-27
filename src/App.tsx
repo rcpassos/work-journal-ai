@@ -32,6 +32,8 @@ export default function App({ journal, desktop }: { journal: Journal; desktop: D
   const [added, setAdded] = useState<string | null>(null)
   const [message, setMessage] = useState('')
   const [remindersOff, setRemindersOff] = useState(false)
+  /** Why macOS does not hold every reminder, when it does not. */
+  const [notReminded, setNotReminded] = useState<string | null>(null)
   const [update, setUpdate] = useState<string | null>(null)
   const line = useRef<EntryLineHandle>(null)
   const search = useRef<HTMLInputElement>(null)
@@ -128,14 +130,27 @@ export default function App({ journal, desktop }: { journal: Journal; desktop: D
     }
   }, [desktop])
 
-  const reminders = loaded === null ? null : JSON.stringify(remindersFor(loaded.tasks, new Date()))
+  // Only the last request says how it went. The same reminders are not asked for
+  // twice, unless macOS did not take them: then every read of the journal is
+  // another try.
+  const asking = useRef<{ reminders: string } | null>(null)
   useEffect(() => {
-    if (reminders === null) return
-    desktop
-      .syncReminders(JSON.parse(reminders))
-      .then((allowed) => setRemindersOff(!allowed))
-      .catch((error: unknown) => console.error('could not set the reminders', error))
-  }, [desktop, reminders])
+    if (loaded === null) return
+    const reminders = remindersFor(loaded.tasks, new Date())
+    const request = { reminders: JSON.stringify(reminders) }
+    if (asking.current?.reminders === request.reminders) return
+    asking.current = request
+    const answer = (allowed: boolean, problem: string | null) => {
+      if (asking.current !== request) return
+      if (!allowed || problem !== null) asking.current = null
+      setRemindersOff(!allowed)
+      setNotReminded(problem)
+    }
+    desktop.syncReminders(reminders).then(
+      (allowed) => answer(allowed, null),
+      (error: unknown) => answer(true, reason(error)),
+    )
+  }, [desktop, loaded])
 
   // Speaking from another app shows the entry for a moment and goes back there,
   // unless the window is being used by then.
@@ -364,6 +379,12 @@ export default function App({ journal, desktop }: { journal: Journal; desktop: D
           <span role="alert" className="text-danger">
             Could not refresh the screen: {notRead}
             <CopyButton onClick={reload}>Refresh</CopyButton>
+          </span>
+        )}
+        {notReminded !== null && (
+          <span role="alert" className="text-danger">
+            Could not set every reminder: {notReminded}
+            <CopyButton onClick={reload}>Try again</CopyButton>
           </span>
         )}
         {update !== null && (
