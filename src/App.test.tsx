@@ -36,6 +36,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   vi.useRealTimers()
+  vi.restoreAllMocks()
 })
 
 const open = () => render(<App journal={journal} desktop={desktop} />)
@@ -278,6 +279,7 @@ it('saves a spoken entry once the talking stops, then goes away', async () => {
   const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
   open()
   send({ kind: 'speak' })
+  await act(() => vi.advanceTimersByTimeAsync(100))
   expect(desktop.startDictation).toHaveBeenCalled()
   expect(document.activeElement).toBe(entryLine())
 
@@ -292,6 +294,19 @@ it('saves a spoken entry once the talking stops, then goes away', async () => {
   ])
   await act(() => vi.advanceTimersByTimeAsync(2500))
   expect(desktop.hideWindow).toHaveBeenCalled()
+})
+
+it('starts Dictation only once macOS can see the focused field', async () => {
+  const frames: FrameRequestCallback[] = []
+  const nextFrame = () => act(async () => frames.splice(0).forEach((run) => run(0)))
+  vi.spyOn(window, 'requestAnimationFrame').mockImplementation((run) => frames.push(run))
+  open()
+  await userEvent.click(screen.getByRole('button', { name: 'Speak an entry' }))
+  expect(document.activeElement).toBe(entryLine())
+  await nextFrame()
+  expect(desktop.startDictation).not.toHaveBeenCalled()
+  await nextFrame()
+  expect(desktop.startDictation).toHaveBeenCalledOnce()
 })
 
 it('stays when it is spoken to from its own window', async () => {
