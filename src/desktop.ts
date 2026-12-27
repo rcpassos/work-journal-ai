@@ -27,8 +27,12 @@ export interface Desktop {
    */
   syncReminders(reminders: Reminder[]): Promise<boolean>
   backUp(): Promise<void>
+  /** Answers the version there is to update to. Fails when the server stalls. */
   checkForUpdate(): Promise<string | null>
-  /** Restarts the app when it is done. */
+  /**
+   * Restarts the app when it is done, so it only answers when there is nothing
+   * newer any more. Fails, with nothing installed, when the server stalls.
+   */
   installUpdate(): Promise<void>
 }
 
