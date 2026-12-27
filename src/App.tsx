@@ -286,9 +286,7 @@ export default function App({ journal, desktop }: { journal: Journal; desktop: D
         {searching ? (
           <Results
             items={found}
-            tasks={tasks.filter((task) =>
-              `${task.text} #${task.project} ${task.details}`.toLowerCase().includes(term.trim().toLowerCase()),
-            )}
+            tasks={tasks.filter((task) => searchable(task).includes(term.trim().toLowerCase()))}
             today={today}
             taskRow={taskRow}
             onOpen={(opened) => {
@@ -352,6 +350,14 @@ export default function App({ journal, desktop }: { journal: Journal; desktop: D
       </footer>
     </div>
   )
+}
+
+/**
+ * What an open task is searched by. With no project, a line break keeps a search,
+ * which is one line, from running from the task's line into its description.
+ */
+function searchable({ text, project, details }: Task): string {
+  return `${text}${project === null ? '\n' : ` #${project} `}${details ?? ''}`.toLowerCase()
 }
 
 function Section({ title, empty, children }: { title: string; empty: React.ReactNode; children: React.ReactNode }) {
