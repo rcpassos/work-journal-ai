@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { parseEntry } from './entry'
+import { parseEntry, parseTask } from './entry'
 import { createJournal, remindersFor, type Journal, type Task } from './journal'
 import { logAsMarkdown, standupAsMarkdown } from './markdown'
 import { openTestDatabase } from './testing/database'
@@ -14,6 +14,8 @@ beforeEach(() => {
 
 const at = (day: number, hour: number, minute = 0) => new Date(2026, 11, day, hour, minute)
 const add = (line: string, day = '2026-12-28') => journal.add(parseEntry(line, now)!, day)
+const edit = (id: string, line: string, details: string | null = null) =>
+  journal.editTask(id, { ...parseTask(line, now)!, details })
 const when = ({ schedule }: Task) => schedule && [schedule.date, schedule.time].filter(Boolean).join(' ')
 const complete = async (id: string) => {
   const { schedule } = (await journal.tasks()).find((task) => task.id === id)!
@@ -97,7 +99,7 @@ describe('tasks', () => {
 
   it('changes its words, date and repeat', async () => {
     const id = await add('[] Send invoice')
-    await journal.editTask(id, parseEntry('[] Send invoices #acme every friday 9:00', now)!)
+    await edit(id, 'Send invoices #acme every friday 9:00')
     expect(await journal.tasks()).toMatchObject([
       {
         text: 'Send invoices',
@@ -105,13 +107,32 @@ describe('tasks', () => {
         schedule: { date: '2027-01-01', time: '09:00', repeat: { unit: 'week', weekdays: [5] } },
       },
     ])
-    await journal.editTask(id, parseEntry('[] Send invoices', now)!)
+    await edit(id, 'Send invoices')
     expect(await journal.tasks()).toMatchObject([{ project: null, schedule: null }])
+  })
+
+  it('can start as a note', async () => {
+    const id = await add('Send invoice #acme')
+    const task = parseTask('Send invoice #acme every friday 9:00', now)!
+    // A double click must not make two, or fail.
+    await Promise.all([journal.makeTask(id, task), journal.makeTask(id, task)])
+    expect(await journal.log('2026-12-28', '2026-12-28')).toEqual([])
+    expect(await journal.tasks()).toMatchObject([{ text: 'Send invoice', project: 'acme' }])
+    await complete(id)
+    expect((await journal.tasks()).map(when)).toEqual(['2027-01-08 09:00'])
+  })
+
+  it('keeps a description, into the log as well', async () => {
+    const id = await add('[] Send invoice')
+    await edit(id, 'Send invoice', 'Ask Rui for the VAT number.')
+    expect(await journal.tasks()).toMatchObject([{ details: 'Ask Rui for the VAT number.' }])
+    await complete(id)
+    expect(await journal.search('vat number')).toMatchObject([{ text: 'Send invoice' }])
   })
 
   it('ignores a reminder answered after the task moved on', async () => {
     const id = await add('[] Call Ana today 15:00')
-    await journal.editTask(id, parseEntry('[] Call Ana tomorrow 15:00', now)!)
+    await edit(id, 'Call Ana tomorrow 15:00')
     expect(await journal.complete(id, '2026-12-28', '15:00')).toBe(false)
     expect(await journal.tasks()).toHaveLength(1)
   })
@@ -162,7 +183,7 @@ describe('repeating tasks', () => {
     const id = await add('[] Standup every day 9:00')
     now = at(29, 9)
     await complete(id)
-    await journal.editTask(id, parseEntry('[] Standup 2026-12-29 every day 15:00', now)!)
+    await edit(id, 'Standup 2026-12-29 every day 15:00')
     expect((await journal.tasks()).map(when)).toEqual(['2026-12-30 15:00'])
     await complete(id)
   })
@@ -172,7 +193,7 @@ describe('repeating tasks', () => {
     now = new Date(2027, 0, 31, 9)
     await complete(id)
     expect((await journal.tasks()).map(when)).toEqual(['2027-02-28'])
-    await journal.editTask(id, parseEntry('[] Rent 2027-02-28 10:00 every month', now)!)
+    await edit(id, 'Rent 2027-02-28 10:00 every month')
     now = new Date(2027, 1, 28, 9)
     await complete(id)
     expect((await journal.tasks()).map(when)).toEqual(['2027-03-31 10:00'])

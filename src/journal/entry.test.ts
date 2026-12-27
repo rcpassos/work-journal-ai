@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { formatEntry, parseEntry, parseTask } from './entry'
-import { firstSlot, type Schedule } from './schedule'
+import { joinProject, parseEntry, splitProject } from './entry'
+import { firstSlot } from './schedule'
 
 // A Saturday, ten in the morning.
 const now = new Date(2026, 11, 26, 10, 0)
@@ -169,6 +169,8 @@ describe('when a task is due', () => {
     ['every monday and thursday at 9am', '2026-12-28 09:00 week/1/14'],
     ['every other week on friday', '2027-01-01 week/2/5'],
     ['every month', '2026-12-26 month/1/'],
+    // The day asked for is a Monday, and the series has no Mondays.
+    ['2026-12-28 every friday', '2027-01-01 week/1/5'],
     ['31 dec every year', '2026-12-31 year/1/'],
   ])('%s', (phrase, repeat) => {
     expect(due(phrase)).toBe(repeat)
@@ -193,19 +195,10 @@ describe('when a task is due', () => {
   })
 })
 
-describe('editing', () => {
-  it.each<Schedule | null>([
-    null,
-    { date: '2026-12-28', time: null, repeat: null },
-    { date: '2026-12-28', time: '09:00', repeat: { unit: 'day', interval: 1, weekdays: [] } },
-    { date: '2026-12-28', time: '09:00', repeat: { unit: 'week', interval: 1, weekdays: [1, 2, 3, 4, 5] } },
-    { date: '2026-12-28', time: null, repeat: { unit: 'week', interval: 1, weekdays: [1, 4] } },
-    { date: '2026-12-28', time: '18:05', repeat: { unit: 'week', interval: 3, weekdays: [1, 2, 7] } },
-    { date: '2027-02-28', time: null, repeat: { unit: 'month', interval: 2, weekdays: [] } },
-    { date: '2020-02-29', time: null, repeat: { unit: 'year', interval: 1, weekdays: [] } },
-  ])('reads its own words back: %j', (schedule) => {
-    const task = { text: 'Rever o plano', project: 'acme', schedule }
-    expect(parseTask(formatEntry(task), now)).toEqual({ kind: 'task', ...task })
+describe('a project', () => {
+  it.each(['acme', null])('reads back the line it is joined to: %s', (project) => {
+    const task = { text: 'Rever o plano', project }
+    expect(splitProject(joinProject(task))).toEqual(task)
   })
 })
 

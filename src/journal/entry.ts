@@ -1,12 +1,5 @@
 import { isDay, shiftDay, shiftMonth, dayOf, weekdayOf } from './days'
-import {
-  firstSlot,
-  formatRepeat,
-  hasPassed,
-  type Repeat,
-  type RepeatUnit,
-  type Schedule,
-} from './schedule'
+import { settle, type RepeatUnit, type Schedule } from './schedule'
 
 /** What one typed or spoken line says. */
 export interface Entry {
@@ -65,17 +58,9 @@ export function splitProject(text: string): { text: string; project: string | nu
   return { text: rest.trim(), project: project.toLowerCase() }
 }
 
-/** The line that would create this again. What an edit starts from. */
-export function formatEntry({ text, project, schedule }: Omit<Entry, 'kind'>): string {
-  return [
-    text,
-    schedule?.date,
-    schedule?.time,
-    schedule?.repeat && formatRepeat(schedule.repeat),
-    project && `#${project}`,
-  ]
-    .filter(Boolean)
-    .join(' ')
+/** The other way round: the line `splitProject` reads this from. */
+export function joinProject({ text, project }: { text: string; project: string | null }): string {
+  return project === null ? text : `${text} #${project}`
 }
 
 /** Lowercase without accents, one character for each in the original. */
@@ -153,13 +138,7 @@ const UNITS: [RegExp, RepeatUnit][] = [
 ]
 const UNIT = '(days?|dias?|weeks?|semanas?|months?|mes(?:es)?|years?|anos?)'
 
-interface When {
-  date?: string
-  time?: string | null
-  repeat?: Repeat | null
-}
-
-type Rule = [pattern: RegExp, read: (match: RegExpExecArray, now: Date) => When | null]
+type Rule = [pattern: RegExp, read: (match: RegExpExecArray, now: Date) => Partial<Schedule> | null]
 
 /** A rule for the last words of a line: a whole phrase, after a space or alone. */
 const rule = (pattern: string, read: Rule[1]): Rule => [
@@ -239,7 +218,7 @@ const DATES: Rule[] = [
 
 function splitSchedule(line: string, now: Date): { text: string; schedule: Schedule | null } {
   let text = line
-  const when: When = {}
+  const when: Partial<Schedule> = {}
 
   // Time, date and repeat may come in any order, each once.
   for (let found = true; found; ) {
@@ -269,26 +248,7 @@ function splitSchedule(line: string, now: Date): { text: string; schedule: Sched
   return { text, schedule: settle(when, now) }
 }
 
-/** Fills in what a phrase leaves open, with the next moment it could mean. */
-function settle({ date, time = null, repeat = null }: When, now: Date): Schedule | null {
-  const today = dayOf(now)
-
-  if (repeat !== null) {
-    const weekdays =
-      repeat.unit === 'week' && repeat.weekdays.length === 0
-        ? [weekdayOf(date ?? today)]
-        : repeat.weekdays
-    const whole = { ...repeat, weekdays }
-    const next = () => firstSlot(today, whole, (slot) => !hasPassed(slot, time, now))
-    return { date: date ?? next(), time, repeat: whole }
-  }
-
-  if (date !== undefined) return { date, time, repeat }
-  if (time === null) return null
-  return { date: hasPassed(today, time, now) ? shiftDay(today, 1) : today, time, repeat }
-}
-
-function time(hour: number, minute: number, half?: string): When | null {
+function time(hour: number, minute: number, half?: string): Partial<Schedule> | null {
   const late = half !== undefined && /^(?:pm|tarde|noite|afternoon|evening)$/.test(half)
   const early = half !== undefined && /^(?:am|manha|morning)$/.test(half)
   const on24 = late && hour < 12 ? hour + 12 : early && hour === 12 ? 0 : hour
@@ -304,7 +264,7 @@ function unitOf(word: string): RepeatUnit {
   return UNITS.find(([pattern]) => pattern.test(word))![1]
 }
 
-function every(unit: RepeatUnit, interval = 1, days: number[] = []): When | null {
+function every(unit: RepeatUnit, interval = 1, days: number[] = []): Partial<Schedule> | null {
   return interval < 1 ? null : { repeat: { unit, interval, weekdays: days } }
 }
 
@@ -328,12 +288,12 @@ function later(day: string, unit: RepeatUnit, count: number): string {
   return shiftMonth(day, unit === 'month' ? count : count * 12)
 }
 
-function dayOfMonth(day: number, now: Date): When | null {
+function dayOfMonth(day: number, now: Date): Partial<Schedule> | null {
   if (day < 1 || day > 31) return null
   return { date: nextDay(now, (date) => Number(date.slice(8)) === day) }
 }
 
-function dayAndMonth(day: number, name: string, year: string | undefined, now: Date): When | null {
+function dayAndMonth(day: number, name: string, year: string | undefined, now: Date): Partial<Schedule> | null {
   const month = MONTHS.findIndex((pattern) => new RegExp(`^${pattern}$`).test(name)) + 1
   const inYear = (value: number) =>
     `${value}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`

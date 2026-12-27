@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import App from './App'
@@ -13,6 +13,9 @@ const today = dayOf(new Date())
 let journal: Journal
 let desktop: { [Name in keyof Desktop]: ReturnType<typeof vi.fn<Desktop[Name]>> }
 let send: (message: Message) => void
+
+// jsdom has no layout to scroll. Newer browsers answer with a promise.
+Element.prototype.scrollIntoView = () => Promise.resolve()
 
 beforeEach(() => {
   journal = createJournal(openTestDatabase())
@@ -73,13 +76,133 @@ it('keeps later work out of the way until asked', async () => {
   expect(screen.getByText('Plan 2027')).toBeTruthy()
 })
 
-it('edits a task as the line it was typed as', async () => {
+const field = (name: string) => screen.getByLabelText(name)
+const set = (name: string, value: string) => fireEvent.change(field(name), { target: { value } })
+const save = () => userEvent.click(screen.getByRole('button', { name: 'Save' }))
+
+it('edits everything about a task', async () => {
   await add('[] Send invoice')
   open()
   await userEvent.click(await screen.findByRole('button', { name: 'Send invoice' }))
+  await userEvent.type(field('Task'), ' #acme')
+  await userEvent.type(field('Description'), 'Ask Rui first.{Enter}Then send.')
+  await userEvent.click(screen.getByRole('button', { name: 'Add date' }))
+  set('Date', '2030-01-07') // a Monday
+  await userEvent.click(screen.getByRole('button', { name: 'Add time' }))
+  set('Time', '09:30')
+  await userEvent.selectOptions(field('Repeat'), 'Weekly')
+  await userEvent.click(screen.getByRole('button', { name: 'Thursday' }))
+  expect(screen.getByText('Mon 7 Jan 2030 09:30, every mon, thu')).toBeTruthy()
+  await save()
+
+  await waitFor(() => expect(screen.queryByRole('form')).toBeNull())
+  expect(await journal.tasks()).toMatchObject([
+    {
+      text: 'Send invoice',
+      project: 'acme',
+      details: 'Ask Rui first.\nThen send.',
+      schedule: {
+        date: '2030-01-07',
+        time: '09:30',
+        repeat: { unit: 'week', interval: 1, weekdays: [1, 4] },
+      },
+    },
+  ])
+})
+
+it('opens a task from its date, and can take the date away', async () => {
+  await add('[] Standup today 23:59 every day')
+  open()
+  await userEvent.click(await screen.findByText('Today 23:59, every day'))
+  await userEvent.click(screen.getByRole('button', { name: 'No date' }))
+  await save()
+  await waitFor(async () => expect(await journal.tasks()).toMatchObject([{ text: 'Standup', schedule: null }]))
+})
+
+it('moves a weekly task along with its date', async () => {
+  await add('[] Review 2030-01-07 every monday')
+  open()
+  await userEvent.click(await screen.findByRole('button', { name: 'Later (1)' }))
+  await userEvent.click(screen.getByRole('button', { name: /^Review/ }))
+  set('Date', '2030-01-09')
+  expect(screen.getByText('Wed 9 Jan 2030, every wed')).toBeTruthy()
+})
+
+it('forgets an edit on Escape, without putting the window away', async () => {
+  await add('[] Send invoice')
+  open()
+  await userEvent.click(await screen.findByRole('button', { name: 'Send invoice' }))
+  await userEvent.type(field('Description'), 'Never mind{Escape}')
+  expect(screen.queryByText('Never mind')).toBeNull()
+  expect(desktop.hideWindow).not.toHaveBeenCalled()
+})
+
+it('keeps an edit open when it could not be saved', async () => {
+  await add('[] Send invoice')
+  journal.editTask = () => Promise.reject(new Error('disk full'))
+  open()
+  await userEvent.click(await screen.findByRole('button', { name: 'Send invoice' }))
+  await userEvent.type(field('Description'), 'Long thoughts')
+  await save()
+  expect(await screen.findByText('That did not work: disk full')).toBeTruthy()
+  expect((field('Description') as HTMLTextAreaElement).value).toBe('Long thoughts')
+})
+
+it('leaves a description being written alone when the window comes back', async () => {
+  await add('[] Send invoice')
+  open()
+  await userEvent.click(await screen.findByRole('button', { name: 'Send invoice' }))
+  await userEvent.click(field('Description'))
+  act(() => void window.dispatchEvent(new Event('focus')))
+  expect(document.activeElement).toBe(field('Description'))
+})
+
+it('keeps the description of a task moved to tomorrow', async () => {
+  const id = await add('[] Send invoice')
+  await journal.editTask(id, { text: 'Send invoice', project: null, details: 'Ask Rui.', schedule: null })
+  open()
+  await userEvent.click(await screen.findByRole('button', { name: 'Move Send invoice to tomorrow' }))
+  await waitFor(async () =>
+    expect(await journal.tasks()).toMatchObject([
+      { details: 'Ask Rui.', schedule: { date: shiftDay(today, 1) } },
+    ]),
+  )
+})
+
+it('makes a task of a note logged by mistake', async () => {
+  await add('Send invoice tomorrow 15:00 #acme')
+  open()
+  await userEvent.click(
+    await screen.findByRole('button', { name: 'Make Send invoice tomorrow 15:00 a task' }),
+  )
+  expect(await screen.findByText('Now a task.')).toBeTruthy()
+  // In sight, though it is for later.
+  expect(screen.getByText('Tomorrow 15:00')).toBeTruthy()
+  expect(await journal.log(today, today)).toEqual([])
+  expect(await journal.tasks()).toMatchObject([
+    { text: 'Send invoice', project: 'acme', schedule: { date: shiftDay(today, 1), time: '15:00' } },
+  ])
+})
+
+it('makes a task of a note once its line starts with []', async () => {
+  await add('Send invoice')
+  open()
+  await userEvent.click(await screen.findByRole('button', { name: 'Send invoice' }))
   const line = screen.getByRole('textbox', { name: 'Edit Send invoice' })
-  await userEvent.type(line, ' tomorrow 9:00{Enter}')
-  expect(await screen.findByRole('button', { name: 'Later (1)' })).toBeTruthy()
+  await userEvent.clear(line)
+  await userEvent.type(line, '[[] Send invoice{Enter}')
+  expect(await section('To do').findByText('Send invoice')).toBeTruthy()
+  expect(await journal.log(today, today)).toEqual([])
+})
+
+it('edits a note as its line', async () => {
+  await add('Fixed logn')
+  open()
+  await userEvent.click(await screen.findByRole('button', { name: 'Fixed logn' }))
+  const line = screen.getByRole('textbox', { name: 'Edit Fixed logn' })
+  await userEvent.clear(line)
+  await userEvent.type(line, 'Fixed login #acme{Enter}')
+  expect(await section('Done').findByRole('button', { name: /^Fixed login/ })).toBeTruthy()
 })
 
 it('asks before deleting', async () => {

@@ -1,10 +1,11 @@
 import { useState } from 'react'
-import { Check, Moon, Trash2 } from 'lucide-react'
+import { Check, ListTodo, Moon, Trash2 } from 'lucide-react'
 import { EditLine } from './EntryLine'
 import { shiftDay } from './journal/days'
-import { formatEntry, parseTask, splitProject, type Entry } from './journal/entry'
-import type { LogItem, Task } from './journal/journal'
+import { joinProject, parseEntry, parseTask, type Entry } from './journal/entry'
+import type { LogItem, Task, TaskChange } from './journal/journal'
 import { formatSchedule } from './journal/schedule'
+import { TaskEditor } from './TaskEditor'
 
 export function TaskRow({
   task,
@@ -20,27 +21,42 @@ export function TaskRow({
   projects: string[]
   added: boolean
   onComplete: () => void
-  onEdit: (entry: Entry) => void
+  /** Answers whether it was saved. */
+  onEdit: (change: TaskChange) => Promise<boolean>
   onRemove: () => void
 }) {
+  const [editing, setEditing] = useState(false)
   const { schedule } = task
   const overdue = schedule !== null && schedule.date < today
   const canWait = schedule === null || (schedule.date <= today && schedule.repeat === null)
+
+  if (editing) {
+    return (
+      <li className="-mx-2 my-1 rounded-md bg-raised p-3">
+        <TaskEditor
+          task={task}
+          projects={projects}
+          onSave={async (change) => {
+            // Stays open when it could not be saved, with everything typed.
+            if (await onEdit(change)) setEditing(false)
+          }}
+          onCancel={() => setEditing(false)}
+        />
+      </li>
+    )
+  }
 
   return (
     <Row
       item={task}
       added={added}
-      projects={projects}
       lead={<Checkbox label={`Complete ${task.text}`} checked={false} onClick={onComplete} />}
       note={
         schedule && (
           <span className={overdue ? 'text-danger' : ''}>{formatSchedule(schedule, today)}</span>
         )
       }
-      value={formatEntry(task)}
-      parse={(text) => parseTask(text, new Date())}
-      onEdit={onEdit}
+      onEdit={() => setEditing(true)}
       onRemove={onRemove}
       actions={
         canWait && (
@@ -48,10 +64,10 @@ export function TaskRow({
             label={`Move ${task.text} to tomorrow`}
             title="Tomorrow"
             onClick={() =>
-              onEdit({
-                kind: 'task',
+              void onEdit({
                 text: task.text,
                 project: task.project,
+                details: task.details,
                 schedule: { date: shiftDay(today, 1), time: schedule?.time ?? null, repeat: null },
               })
             }
@@ -76,15 +92,16 @@ export function LogRow({
   projects: string[]
   added: boolean
   onUndo: () => void
+  /** With a task when the note turns out to be one. */
   onEdit: (entry: Entry) => void
   onRemove: () => void
 }) {
+  const [editing, setEditing] = useState(false)
   const isNote = item.kind === 'note'
   return (
     <Row
       item={item}
       added={added}
-      projects={projects}
       lead={
         <span className="flex w-16 shrink-0 items-center justify-between text-soft">
           {item.time ?? '–'}
@@ -98,13 +115,38 @@ export function LogRow({
           )}
         </span>
       }
-      value={formatEntry({ ...item, schedule: null })}
-      parse={(text) => {
-        const said = splitProject(text.trim())
-        return said.text === '' ? null : { kind: 'note', ...said, schedule: null }
-      }}
-      onEdit={isNote ? onEdit : undefined}
+      editor={
+        editing && (
+          <EditLine
+            label={`Edit ${item.text}`}
+            value={joinProject(item)}
+            parse={(text) => parseEntry(text, new Date())}
+            projects={projects}
+            onSave={(entry) => {
+              setEditing(false)
+              onEdit(entry)
+            }}
+            onCancel={() => setEditing(false)}
+          />
+        )
+      }
+      onEdit={isNote ? () => setEditing(true) : undefined}
       onRemove={item.occurrence === null ? onRemove : undefined}
+      actions={
+        isNote && (
+          <RowButton
+            label={`Make ${item.text} a task`}
+            title="Make it a task"
+            onClick={() => {
+              // "Tomorrow" is counted from when it was written.
+              const task = parseTask(joinProject(item), new Date(item.at))
+              if (task !== null) onEdit(task)
+            }}
+          >
+            <ListTodo size={14} />
+          </RowButton>
+        )
+      }
     />
   )
 }
@@ -114,9 +156,7 @@ function Row({
   lead,
   note,
   added,
-  projects,
-  value,
-  parse,
+  editor,
   actions,
   onEdit,
   onRemove,
@@ -125,20 +165,24 @@ function Row({
   lead: React.ReactNode
   note?: React.ReactNode
   added: boolean
-  projects: string[]
-  value: string
-  parse: (text: string) => Entry | null
+  /** Takes the place of the words while they are being changed. */
+  editor?: React.ReactNode
   actions?: React.ReactNode
-  onEdit?: (entry: Entry) => void
+  onEdit?: () => void
   onRemove?: () => void
 }) {
-  const [editing, setEditing] = useState(false)
   const [removing, setRemoving] = useState(false)
 
   const words = (
     <>
-      {item.text}
-      {item.project && <span className="text-amber-ink"> #{item.project}</span>}
+      <span className="min-w-0 flex-1 break-words">
+        {item.text}
+        {item.project && <span className="text-amber-ink"> #{item.project}</span>}
+        {item.details && (
+          <span className="block text-xs whitespace-pre-wrap text-soft">{item.details}</span>
+        )}
+      </span>
+      {note && <span className="shrink-0 text-xs leading-5 text-soft">{note}</span>}
     </>
   )
 
@@ -148,31 +192,19 @@ function Row({
       onMouseLeave={() => setRemoving(false)}
     >
       {lead}
-      {editing && onEdit ? (
-        <EditLine
-          label={`Edit ${item.text}`}
-          value={value}
-          parse={parse}
-          projects={projects}
-          onSave={(entry) => {
-            setEditing(false)
-            onEdit(entry)
-          }}
-          onCancel={() => setEditing(false)}
-        />
-      ) : (
+      {editor || (
         <>
-          <div className="min-w-0 flex-1 break-words">
-            {onEdit ? (
-              <button className="rounded text-left select-text" title="Edit" onClick={() => setEditing(true)}>
-                {words}
-              </button>
-            ) : (
-              words
-            )}
-            {item.details && <p className="text-xs whitespace-pre-wrap text-soft">{item.details}</p>}
-          </div>
-          <span className="shrink-0 text-xs leading-5 text-soft">{note}</span>
+          {onEdit ? (
+            <button
+              className="flex min-w-0 flex-1 items-start gap-3 rounded text-left select-text"
+              title="Edit"
+              onClick={onEdit}
+            >
+              {words}
+            </button>
+          ) : (
+            <div className="flex min-w-0 flex-1 items-start gap-3">{words}</div>
+          )}
           <span className="flex min-w-11 shrink-0 justify-end gap-1 opacity-0 group-focus-within:opacity-100 group-hover:opacity-100">
             {actions}
             {onRemove &&

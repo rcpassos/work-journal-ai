@@ -47,13 +47,42 @@ export function firstSlot(
   }
 }
 
+/**
+ * The schedule that what was asked for comes to: whatever is left open takes
+ * the next moment it could mean, and a repeat starts on one of its own dates.
+ */
+export function settle(
+  { date, time = null, repeat = null }: Partial<Schedule>,
+  now: Date,
+): Schedule | null {
+  const today = dayOf(now)
+
+  if (repeat !== null) {
+    const weekdays =
+      repeat.unit === 'week' && repeat.weekdays.length === 0
+        ? [weekdayOf(date ?? today)]
+        : repeat.weekdays
+    const whole = { ...repeat, weekdays }
+    const first = firstSlot(
+      date ?? today,
+      whole,
+      (slot) => date !== undefined || !hasPassed(slot, time, now),
+    )
+    return { date: first, time, repeat: whole }
+  }
+
+  if (date !== undefined) return { date, time, repeat }
+  if (time === null) return null
+  return { date: hasPassed(today, time, now) ? shiftDay(today, 1) : today, time, repeat }
+}
+
 export function sameSchedule(one: Schedule | null, other: Schedule | null): boolean {
   return JSON.stringify(one) === JSON.stringify(other)
 }
 
 const WEEKDAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun']
 
-/** In words the entry line reads back, so a task is edited the way it is typed. */
+/** In words the entry line would read. */
 export function formatRepeat({ unit, interval, weekdays }: Repeat): string {
   const every = interval === 1 ? `every ${unit}` : `every ${interval} ${unit}s`
   if (unit !== 'week') return every

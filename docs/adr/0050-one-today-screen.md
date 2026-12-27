@@ -6,7 +6,8 @@ Decisions 0001 to 0049 were removed with the code they were about. They are in t
 
 ## What was decided
 
-- **One line adds everything.** What it says decides whether it is a note or a task, and when it is due. There is no form and no date picker, and a task is edited as the line that would create it.
+- **One line adds everything.** What it says decides whether it is a note or a task, and when it is due. There is no form for adding.
+- **A task is edited in a form.** It opens in place of the task's row, with its line, a description, and pickers for when it is due and how it repeats. At first a task was edited as the line that would create it: nothing on screen said the date could be changed, a mistyped one became part of the text, and a description had nowhere to go. A note is still only a line.
 - **Ticking off a task is logging it.** The log is read from notes and completed tasks together. Nothing is copied between them.
 - **macOS does the listening.** The app starts system Dictation in its own field. It is free, works offline, knows Portuguese, and needs no microphone permission, which macOS would ask for again after every update of an app without a paid signature. The cost is that its languages are chosen in System Settings.
 - **No paid Apple account.** Only quarantined apps need notarizing. `curl` does not quarantine, so `install.sh` avoids it, and updates install themselves.

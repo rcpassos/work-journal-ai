@@ -3,6 +3,7 @@ import { Mic } from 'lucide-react'
 import { dayOf } from './journal/days'
 import { parseEntry, type Entry } from './journal/entry'
 import { formatSchedule } from './journal/schedule'
+import { completeProject, suggestion } from './projects'
 
 /** A pause this long after the last word means the entry is finished. */
 const PAUSE_MS = 2500
@@ -129,7 +130,7 @@ export function EntryLine({
   )
 }
 
-/** The same line in place of a row, starting from what the row says. */
+/** A line in place of a note, starting from what the note says. */
 export function EditLine({
   label,
   value,
@@ -193,28 +194,4 @@ function Understood({ entry }: { entry: Entry }) {
       )}
     </>
   )
-}
-
-function matching(text: string, projects: string[]): string[] {
-  const typed = /(?:^| )#([\w-]*)$/.exec(text)?.[1].toLowerCase()
-  if (typed === undefined) return []
-  return projects.filter((project) => project.startsWith(typed) && project !== typed).slice(0, 5)
-}
-
-function suggestion(text: string, projects: string[]): string | null {
-  const matches = matching(text, projects)
-  return matches.length === 0 ? null : `Tab for ${matches.map((project) => `#${project}`).join('  ')}`
-}
-
-/** Tab finishes a project that has been used before. */
-function completeProject(
-  event: React.KeyboardEvent,
-  text: string,
-  projects: string[],
-  setText: (text: string) => void,
-) {
-  const [first] = matching(text, projects)
-  if (event.key !== 'Tab' || event.shiftKey || first === undefined) return
-  event.preventDefault()
-  setText(`${text.replace(/#[\w-]*$/, '')}#${first} `)
 }

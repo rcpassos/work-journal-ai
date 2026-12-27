@@ -1,5 +1,5 @@
 import { dayOf, shiftDay, startOf, timeOf } from './days'
-import { splitProject, type Entry } from './entry'
+import { joinProject, splitProject, type Entry } from './entry'
 import { firstSlot, hasPassed, sameSchedule, type RepeatUnit, type Schedule } from './schedule'
 
 export interface Statement {
@@ -18,10 +18,13 @@ export interface Task {
   id: string
   text: string
   project: string | null
-  /** Longer text from earlier versions of the app. Shown, never written. */
+  /** Longer text under the task: its description, on screen. */
   details: string | null
   schedule: Schedule | null
 }
+
+/** All of a task that can be changed. */
+export type TaskChange = Omit<Task, 'id'>
 
 /** Something done: a note, or a task on the day it was ticked off. */
 export interface LogItem {
@@ -75,6 +78,18 @@ export function createJournal(database: Database, now: () => Date = () => new Da
     return rows
       .map(toLogItem)
       .sort((one, other) => compare(one.day, other.day) || compare(one.at, other.at))
+  }
+
+  function insertTask(id: string, entry: Entry): Statement[] {
+    const { schedule } = entry
+    return [
+      {
+        // A task has no project column, so its project stays in its text.
+        sql: 'INSERT INTO tasks (id, description, created_at) VALUES (?, ?, ?)',
+        params: [id, joinProject(entry), now().toISOString()],
+      },
+      ...reschedule(id, schedule && opening(schedule, schedule.date, null), schedule?.date ?? null),
+    ]
   }
 
   /** Points a task at a schedule, replacing the occurrence it had open. */
@@ -164,19 +179,22 @@ export function createJournal(database: Database, now: () => Date = () => new Da
     /** Adds a note to a day, or a task to do. Answers with its id. */
     add: inTurn(async (entry: Entry, day: string): Promise<string> => {
       const id = crypto.randomUUID()
-      const { schedule } = entry
       await database.write(
         entry.kind === 'note'
           ? [insertNote(id, entry, now().toISOString(), day)]
-          : [
-              {
-                sql: 'INSERT INTO tasks (id, description, created_at) VALUES (?, ?, ?)',
-                params: [id, describe(entry), now().toISOString()],
-              },
-              ...reschedule(id, schedule && opening(schedule, schedule.date, null), schedule?.date ?? null),
-            ],
+          : insertTask(id, entry),
       )
       return id
+    }),
+
+    /** Takes a note out of the log and puts it to do, under the same id. */
+    makeTask: inTurn(async (id: string, entry: Entry): Promise<void> => {
+      const notes = await database.select('SELECT id FROM notes WHERE id = ?', [id])
+      if (notes.length === 0) return
+      await database.write([
+        { sql: 'DELETE FROM notes WHERE id = ?', params: [id] },
+        ...insertTask(id, entry),
+      ])
     }),
 
     editNote: inTurn(async (id: string, { text, project }: Entry): Promise<void> => {
@@ -188,13 +206,16 @@ export function createJournal(database: Database, now: () => Date = () => new Da
       ])
     }),
 
-    editTask: inTurn(async (id: string, entry: Entry): Promise<void> => {
+    editTask: inTurn(async (id: string, change: TaskChange): Promise<void> => {
       const row = await readTask(id)
       if (row === undefined || row.completed_at !== null) return
-      const { schedule } = entry
+      const { schedule } = change
       const before = toTask(row).schedule
       const statements: Statement[] = [
-        { sql: 'UPDATE tasks SET description = ? WHERE id = ?', params: [describe(entry), id] },
+        {
+          sql: 'UPDATE tasks SET description = ?, details = ? WHERE id = ?',
+          params: [joinProject(change), change.details, id],
+        },
       ]
 
       if (!sameSchedule(before, schedule)) {
@@ -395,11 +416,6 @@ function toTask(row: TaskRow): Task {
                   },
           },
   }
-}
-
-/** A task has no project column, so its project stays in its text. */
-function describe({ text, project }: { text: string; project: string | null }): string {
-  return project === null ? text : `${text} #${project}`
 }
 
 function insertNote(
