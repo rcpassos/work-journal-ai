@@ -13,6 +13,8 @@ What changed in each released version, newest first. Every `vX.Y.Z` section here
 - Searching for # or null no longer finds tasks that have no project or description.
 - The journal is backed up on each day the app is used, by the Mac's own calendar. A day could be missed when the app stayed open past midnight.
 - A backup that fails, or is missed while the Mac sleeps, is made the next time the app can.
+- A line that starts with an issue number and a colon, such as #42: fixed login #acme, can be saved, and is filed under acme.
+- A task such as #acme #42 Fix login stays under acme. It used to move to a project called 42.
 
 ## 0.23.1 — 2026-12-27
 
