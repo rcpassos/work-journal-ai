@@ -194,23 +194,20 @@ fn start_dictation() -> bool {
     false
 }
 
-/// Stops Dictation if it is listening. macOS has one switch behind both of its
-/// actions, so asking it to stop when it already has would start it again. A menu
-/// item shows which one it would be: macOS gives it that action when it validates
-/// it, as it does for Edit > Stop Dictation.
+/// Stops Dictation, if it is listening, by taking the field from it and giving it
+/// back. `stopDictation:` cannot do this: it is the same switch as
+/// `startDictation:`, and AppKit does not notice here that Dictation has started,
+/// so it only asks to start again.
 #[tauri::command]
 fn stop_dictation() {
     #[cfg(target_os = "macos")]
     unsafe {
-        use objc2::{class, msg_send, rc::Retained, runtime::{AnyObject, Sel}, sel};
-        let app: Retained<AnyObject> = msg_send![class!(NSApplication), sharedApplication];
-        let item: Retained<AnyObject> = msg_send![class!(NSMenuItem), new];
-        let _: () = msg_send![&*item, setAction: sel!(startDictation:)];
-        let _: bool = msg_send![&*app, validateMenuItem: &*item];
-        let action: Option<Sel> = msg_send![&*item, action];
-        if action == Some(sel!(stopDictation:)) {
-            let nobody = std::ptr::null::<AnyObject>();
-            let _: bool = msg_send![&*app, sendAction: sel!(stopDictation:), to: nobody, from: nobody];
+        use objc2::{class, msg_send, rc::Retained, runtime::AnyObject};
+        let field: Option<Retained<AnyObject>> =
+            msg_send![class!(NSTextInputContext), currentInputContext];
+        if let Some(field) = field {
+            let _: () = msg_send![&*field, deactivate];
+            let _: () = msg_send![&*field, activate];
         }
     }
 }
