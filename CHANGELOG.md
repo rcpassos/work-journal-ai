@@ -11,9 +11,13 @@ What changed in each released version, newest first. Every `vX.Y.Z` section here
 - An entry that was saved no longer comes back to the line when only showing it fails, which invited saving it twice. The window says it could not refresh, and Refresh tries again.
 - Changing days quickly, or adding through Siri while another day is open, always ends with the right day and its latest entries on screen.
 - What went wrong or was done while the window was away, such as completing a task from its reminder, is still said when the window comes back.
+- Changing a repeating task to a day it was already done now says, before it is saved, which day it will be due instead.
+- Undoing a repeating task no longer erases that it was done when the task was changed in the meantime.
 - Searching for # or null no longer finds tasks that have no project or description.
 - The journal is backed up on each day the app is used, by the Mac's own calendar. A day could be missed when the app stayed open past midnight.
 - A backup that fails, or is missed while the Mac sleeps, is made the next time the app can.
+- A line that starts with an issue number and a colon, such as #42: fixed login #acme, can be saved, and is filed under acme.
+- A task such as #acme #42 Fix login stays under acme. It used to move to a project called 42.
 - Completing a task, or moving it to another time, while macOS is still asking to allow notifications no longer leaves its old reminder behind.
 - When macOS does not take a reminder, the window says so and offers to try again. The task itself is saved either way.
 - Reminders are set as soon as you come back to the window after allowing them in System Settings.
