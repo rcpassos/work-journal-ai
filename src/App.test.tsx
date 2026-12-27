@@ -382,6 +382,254 @@ it('forgets a spoken entry on Escape', async () => {
   expect(await journal.log(today, today)).toEqual([])
 })
 
+/** What Dictation writes: the field changes though no key was pressed. */
+const dictate = (value: string) => fireEvent.change(entryLine(), { target: { value } })
+const lineSays = () => (entryLine() as HTMLInputElement).value
+const microphone = () => screen.getByRole('button', { name: 'Speak an entry' })
+const logged = async () => (await journal.log(today, today)).map((item) => item.text).sort()
+
+/** Opens the app with a line being typed, and time that only moves with `pass`. */
+async function openWithDraft(draft: string) {
+  vi.useFakeTimers({ shouldAdvanceTime: true })
+  const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+  open()
+  if (draft !== '') await user.type(entryLine(), draft)
+  return user
+}
+
+const waysToSpeak: [string, () => void][] = [
+  ['the microphone', () => void fireEvent.click(microphone())],
+  ['the hotkey', () => send({ kind: 'speak' })],
+]
+
+it.each(waysToSpeak)('gives the draft back when speaking from %s is cancelled', async (_, speak) => {
+  const user = await openWithDraft('Half a thought #ac')
+  speak()
+  await pass(100)
+  expect(lineSays()).toBe('')
+  dictate('não era isto')
+  await user.keyboard('{Escape}')
+  await pass(200)
+  dictate('Não era isto.')
+  await pass(10_000)
+  expect(lineSays()).toBe('Half a thought #ac')
+  expect(await logged()).toEqual([])
+  expect(desktop.hideWindow).not.toHaveBeenCalled()
+
+  await user.keyboard('me{Enter}')
+  await pass(100)
+  expect(await logged()).toEqual(['Half a thought'])
+})
+
+it('saves every line typed after a cancelled one, once', async () => {
+  const user = await openWithDraft('')
+  send({ kind: 'speak' })
+  await pass(100)
+  dictate('não era isto')
+  await user.keyboard('{Escape}')
+  await pass(1000)
+  await user.keyboard('First{Enter}')
+  await pass(100)
+  await user.keyboard('Second{Enter}')
+  await pass(100)
+  expect(await logged()).toEqual(['First', 'Second'])
+  expect(desktop.startDictation).toHaveBeenCalledOnce()
+})
+
+it('keeps what is typed right after cancelling, whatever Dictation still writes', async () => {
+  const user = await openWithDraft('')
+  send({ kind: 'speak' })
+  await pass(100)
+  dictate('não era isto')
+  await user.keyboard('{Escape}')
+  await user.keyboard('First{Enter}')
+  dictate('Não era isto.')
+  await user.keyboard('Sec')
+  dictate('Não era isto.')
+  await user.keyboard('ond')
+  await pass(1000)
+  expect(lineSays()).toBe('Second')
+  expect(await logged()).toEqual(['First'])
+})
+
+it('does not lose the draft to a second Escape', async () => {
+  const user = await openWithDraft('Half a thought')
+  send({ kind: 'speak' })
+  await pass(100)
+  await user.keyboard('{Escape}{Escape}')
+  await pass(1000)
+  expect(lineSays()).toBe('Half a thought')
+  expect(desktop.hideWindow).not.toHaveBeenCalled()
+})
+
+it('never starts Dictation for a session cancelled before it could', async () => {
+  const frames: FrameRequestCallback[] = []
+  const nextFrame = () => act(async () => frames.splice(0).forEach((run) => run(0)))
+  vi.spyOn(window, 'requestAnimationFrame').mockImplementation((run) => frames.push(run))
+  open()
+  await userEvent.click(microphone())
+  await userEvent.keyboard('{Escape}')
+  await nextFrame()
+  await nextFrame()
+  expect(desktop.startDictation).not.toHaveBeenCalled()
+})
+
+it('gives the draft back once a spoken entry is saved, then goes away', async () => {
+  await openWithDraft('Half a thought')
+  send({ kind: 'speak' })
+  await pass(100)
+  dictate('Corrigi o login')
+  await pass(3200)
+  expect(await logged()).toEqual(['Corrigi o login'])
+  expect(lineSays()).toBe('Half a thought')
+  await pass(2500)
+  expect(desktop.hideWindow).toHaveBeenCalledOnce()
+  expect(await logged()).toEqual(['Corrigi o login'])
+})
+
+it('gives the draft back when Speak is pressed again to stop', async () => {
+  await openWithDraft('Half a thought')
+  send({ kind: 'speak' })
+  await pass(100)
+  dictate('Corrigi o login')
+  send({ kind: 'speak' })
+  await pass(600)
+  expect(desktop.startDictation).toHaveBeenCalledOnce()
+  expect(desktop.stopDictation).toHaveBeenCalledOnce()
+  expect(await logged()).toEqual(['Corrigi o login'])
+  expect(lineSays()).toBe('Half a thought')
+})
+
+it('gives the draft back when nobody speaks', async () => {
+  await openWithDraft('Half a thought')
+  send({ kind: 'speak' })
+  await pass(19_000)
+  expect(desktop.stopDictation).not.toHaveBeenCalled()
+  await pass(2000)
+  expect(desktop.stopDictation).toHaveBeenCalledOnce()
+  expect(lineSays()).toBe('Half a thought')
+  expect(await logged()).toEqual([])
+})
+
+it.each<[string, () => Promise<boolean>]>([
+  ['macOS has none', async () => false],
+  ['asking for it fails', () => Promise.reject(new Error('no answer'))],
+])('goes back to typing when Dictation does not start because %s', async (_, start) => {
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  desktop.startDictation.mockImplementation(start)
+  const user = await openWithDraft('[[] Half a thought')
+  send({ kind: 'speak' })
+  await pass(100)
+  expect(screen.getByText(/Dictation did not start/)).toBeTruthy()
+  expect(lineSays()).toBe('[] Half a thought')
+  // Nothing saves by itself: this is typing again.
+  await pass(25_000)
+  expect(await journal.tasks()).toEqual([])
+
+  await user.keyboard(' more{Enter}')
+  await pass(100)
+  expect(await journal.tasks()).toMatchObject([{ text: 'Half a thought more' }])
+  expect(screen.queryByText(/Dictation did not start/)).toBeNull()
+})
+
+it('leaves alone what is typed before Dictation says it did not start', async () => {
+  let answer: (started: boolean) => void
+  desktop.startDictation.mockImplementation(() => new Promise((resolve) => (answer = resolve)))
+  const user = await openWithDraft('Half a thought')
+  send({ kind: 'speak' })
+  await pass(100)
+  await user.keyboard('Newer')
+  answer!(false)
+  await pass(5000)
+  expect(lineSays()).toBe('Newer')
+  await user.keyboard('{Enter}')
+  await pass(100)
+  expect(await logged()).toEqual(['Newer'])
+  expect(lineSays()).toBe('Half a thought')
+})
+
+it('ignores a failed start of a session that is already over', async () => {
+  let answer: (started: boolean) => void
+  desktop.startDictation.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)))
+  const user = await openWithDraft('Half a thought')
+  send({ kind: 'speak' })
+  await pass(100)
+  await user.keyboard('{Escape}')
+  await pass(1000)
+  send({ kind: 'speak' })
+  await pass(100)
+  dictate('Corrigi o login')
+  answer!(false)
+  await pass(3200)
+  expect(await logged()).toEqual(['Corrigi o login'])
+  expect(lineSays()).toBe('Half a thought')
+})
+
+it('keeps both the spoken text and the draft when saving fails', async () => {
+  const save = journal.add
+  journal.add = () => Promise.reject(new Error('disk full'))
+  const user = await openWithDraft('Half a thought')
+  send({ kind: 'speak' })
+  await pass(100)
+  dictate('Corrigi o login')
+  await pass(3200)
+  expect(screen.getByText('That did not work: disk full')).toBeTruthy()
+  expect(lineSays()).toBe('Corrigi o login')
+  expect(screen.getByText(/Your other text is kept/)).toBeTruthy()
+  await pass(2500)
+  expect(desktop.hideWindow).not.toHaveBeenCalled()
+
+  // Speaking again meanwhile loses neither.
+  send({ kind: 'speak' })
+  await pass(100)
+  await user.keyboard('{Escape}')
+  await pass(1000)
+  expect(lineSays()).toBe('Corrigi o login')
+
+  journal.add = save
+  await user.keyboard('{Enter}')
+  await pass(100)
+  expect(await logged()).toEqual(['Corrigi o login'])
+  expect(lineSays()).toBe('Half a thought')
+  expect(screen.queryByText(/Your other text is kept/)).toBeNull()
+})
+
+it('leaves alone what is typed while a spoken entry fails to save', async () => {
+  let fail: (error: Error) => void
+  journal.add = () => new Promise((_, reject) => (fail = reject))
+  const user = await openWithDraft('Half a thought')
+  send({ kind: 'speak' })
+  await pass(100)
+  dictate('Corrigi o login')
+  await pass(3200)
+  await user.keyboard('Newer')
+  fail!(new Error('disk full'))
+  await pass(100)
+  expect(lineSays()).toBe('Newer')
+  await user.keyboard('{Escape}')
+  expect(lineSays()).toBe('Corrigi o login')
+  await user.keyboard('{Escape}')
+  expect(lineSays()).toBe('Half a thought')
+})
+
+it('keeps a typed line that fails to save out of what is being spoken', async () => {
+  let fail: (error: Error) => void
+  const save = journal.add
+  journal.add = () => new Promise((_, reject) => (fail = reject))
+  const user = await openWithDraft('Typed')
+  await user.keyboard('{Enter}')
+  send({ kind: 'speak' })
+  await pass(100)
+  fail!(new Error('disk full'))
+  await pass(100)
+  expect(lineSays()).toBe('')
+  journal.add = save
+  dictate('Corrigi o login')
+  await pass(3200)
+  expect(await logged()).toEqual(['Corrigi o login'])
+  expect(lineSays()).toBe('Typed')
+})
+
 it('adds what a Siri Shortcut heard', async () => {
   open()
   send({ kind: 'add', text: 'Corrigi o erro do login.' })
