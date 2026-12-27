@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import App from './App'
 import type { Desktop, Message } from './desktop'
 import { dayOf, shiftDay } from './journal/days'
-import { parseEntry } from './journal/entry'
+import { parseEntry, parseTask } from './journal/entry'
 import { createJournal, type Journal } from './journal/journal'
 import { openTestDatabase } from './journal/testing/database'
 
@@ -123,6 +123,56 @@ it('opens a task from its date, and can take the date away', async () => {
   await userEvent.click(screen.getByRole('button', { name: 'No date' }))
   await save()
   await waitFor(async () => expect(await journal.tasks()).toMatchObject([{ text: 'Standup', schedule: null }]))
+})
+
+it.each([
+  ['a day already done', `${today} every day`, today, 'Tomorrow, every day', shiftDay(today, 1)],
+  [
+    'a day before one already done',
+    '2030-01-07 every mon, thu', // a Monday
+    '2030-01-06',
+    'Thu 10 Jan 2030, every mon, thu',
+    '2030-01-10',
+  ],
+  ['a month end already done', '2030-01-31 every month', '2030-01-31', 'Thu 28 Feb 2030, every month', '2030-02-28'],
+])('says when a repeating task is due next, if asked for %s', async (_, schedule, asked, said, saved) => {
+  const id = await add(`[] Review ${schedule}`)
+  await journal.complete(id, schedule.slice(0, 10), null)
+  open()
+  await userEvent.click(await screen.findByRole('button', { name: 'Later (1)' }))
+  await userEvent.click(screen.getByRole('button', { name: /^Review/ }))
+  set('Date', asked)
+  expect(within(screen.getByRole('form')).getByRole('status').textContent).toBe(said)
+  await save()
+  await waitFor(() => expect(screen.queryByRole('form')).toBeNull())
+  expect(await journal.tasks()).toMatchObject([{ schedule: { date: saved } }])
+})
+
+it('says a stopped task starts again after the last day it was done', async () => {
+  const id = await add('[] Review every day')
+  await journal.complete(id, today, null)
+  await journal.editTask(id, { ...parseTask('Review today', new Date())!, details: null })
+  open()
+  await userEvent.click(await section('To do').findByRole('button', { name: /^Review/ }))
+  await userEvent.selectOptions(field('Repeat'), 'Daily')
+  expect(screen.getByText('Tomorrow, every day')).toBeTruthy()
+  await save()
+  await waitFor(() => expect(screen.queryByRole('form')).toBeNull())
+  expect(await journal.tasks()).toMatchObject([{ schedule: { date: shiftDay(today, 1) } }])
+})
+
+it('keeps a task on the 31st when its time is changed in a short month', async () => {
+  const id = await add('[] Rent 2030-01-31 every month')
+  await journal.complete(id, '2030-01-31', null)
+  open()
+  await userEvent.click(await screen.findByRole('button', { name: 'Later (1)' }))
+  await userEvent.click(screen.getByRole('button', { name: /^Rent/ }))
+  await userEvent.click(screen.getByRole('button', { name: 'Add time' }))
+  expect(screen.getByText('Thu 28 Feb 2030 09:00, every month')).toBeTruthy()
+  await save()
+  await waitFor(() => expect(screen.queryByRole('form')).toBeNull())
+  expect(await journal.complete(id, '2030-02-28', '09:00')).toBe(true)
+  expect(await journal.tasks()).toMatchObject([{ schedule: { date: '2030-03-31', time: '09:00' } }])
 })
 
 it('moves a weekly task along with its date', async () => {

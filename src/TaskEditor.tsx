@@ -3,7 +3,7 @@ import { Plus, X, type LucideIcon } from 'lucide-react'
 import { dayOf, weekdayOf } from './journal/days'
 import { joinProject, splitProject } from './journal/entry'
 import type { Task, TaskChange } from './journal/journal'
-import { formatSchedule, settle, type RepeatUnit } from './journal/schedule'
+import { formatSchedule, opening, settle, type RepeatUnit } from './journal/schedule'
 import { completeProject, suggestion } from './projects'
 
 const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
@@ -59,6 +59,8 @@ export function TaskEditor({
     },
     now,
   )
+  // Saved as asked for, and shown as what that comes to.
+  const due = opening(task, schedule).schedule
 
   function changeDate(changed: string) {
     // Weekly on the day it was due moves along with that day.
@@ -219,10 +221,10 @@ export function TaskEditor({
       <div className="flex items-center gap-2 pt-1">
         <p role="status" className="min-w-0 flex-1 text-xs text-soft">
           {suggestion(title, projects) ??
-            (schedule === null ? (
+            (due === null ? (
               'No date'
             ) : (
-              <span className="font-medium text-amber-ink">{formatSchedule(schedule, today)}</span>
+              <span className="font-medium text-amber-ink">{formatSchedule(due, today)}</span>
             ))}
         </p>
         <button type="button" className="rounded px-2 py-1 text-soft hover:text-ink" onClick={onCancel}>
