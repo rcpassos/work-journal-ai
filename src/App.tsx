@@ -11,6 +11,8 @@ import { LogRow, TaskRow } from './rows'
 /** How long a spoken entry stays on screen before the window goes away. */
 const SPOKEN_STAYS_MS = 2000
 
+const LATEST = 'This is the latest version.'
+
 interface Loaded {
   day: string
   tasks: Task[]
@@ -35,6 +37,8 @@ export default function App({ journal, desktop }: { journal: Journal; desktop: D
   /** Why macOS does not hold every reminder, when it does not. */
   const [notReminded, setNotReminded] = useState<string | null>(null)
   const [update, setUpdate] = useState<string | null>(null)
+  /** What is being done about updates, for as long as it takes. */
+  const [updating, setUpdating] = useState<string | null>(null)
   const line = useRef<EntryLineHandle>(null)
   const search = useRef<HTMLInputElement>(null)
 
@@ -71,6 +75,33 @@ export default function App({ journal, desktop }: { journal: Journal; desktop: D
     reload()
     return true
   }
+
+  // One at a time: asking again while one is under way changes nothing, so no
+  // answer comes after a newer one and no update is installed twice.
+  const updateBusy = useRef(false)
+  async function runUpdate(doing: string, action: () => Promise<void>) {
+    if (updateBusy.current) return
+    updateBusy.current = true
+    setUpdating(doing)
+    await run(action)
+    updateBusy.current = false
+    setUpdating(null)
+  }
+
+  const checkForUpdate = () =>
+    runUpdate('Checking for updates…', async () => {
+      const version = await desktop.checkForUpdate()
+      setUpdate(version)
+      if (version === null) setMessage(LATEST)
+    })
+
+  const installUpdate = () =>
+    runUpdate('Updating…', async () => {
+      await desktop.installUpdate()
+      // Still running, so the version that was found is no longer offered.
+      setUpdate(null)
+      setMessage(LATEST)
+    })
 
   useEffect(() => {
     let stale = false
@@ -192,12 +223,7 @@ export default function App({ journal, desktop }: { journal: Journal; desktop: D
         void run(() => journal.complete(received.id, received.date, received.time))
         break
       case 'checkForUpdate':
-        void run(async () => {
-          setMessage('Checking for updates…')
-          const version = await desktop.checkForUpdate()
-          setUpdate(version)
-          setMessage(version === null ? 'This is the latest version.' : '')
-        })
+        void checkForUpdate()
     }
   }
   const receiver = useRef(receive)
@@ -373,7 +399,7 @@ export default function App({ journal, desktop }: { journal: Journal; desktop: D
         <CopyButton onClick={() => copy('the week', range(weekOf(day)))}>Week</CopyButton>
         <CopyButton onClick={() => copy('the month', range(monthOf(day)))}>Month</CopyButton>
         <span role="status" className="ml-auto">
-          {message || (remindersOff && 'Reminders are off in System Settings › Notifications.')}
+          {updating} {message || (remindersOff && 'Reminders are off in System Settings › Notifications.')}
         </span>
         {notRead !== null && (
           <span role="alert" className="text-danger">
@@ -387,17 +413,8 @@ export default function App({ journal, desktop }: { journal: Journal; desktop: D
             <CopyButton onClick={reload}>Try again</CopyButton>
           </span>
         )}
-        {update !== null && (
-          <button
-            className="rounded bg-amber px-2 py-0.5 font-medium text-black"
-            onClick={() =>
-              run(async () => {
-                setUpdate(null)
-                setMessage('Updating…')
-                await desktop.installUpdate()
-              })
-            }
-          >
+        {update !== null && updating === null && (
+          <button className="rounded bg-amber px-2 py-0.5 font-medium text-black" onClick={installUpdate}>
             Update to {update} and restart
           </button>
         )}

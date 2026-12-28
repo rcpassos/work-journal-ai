@@ -5,6 +5,7 @@
 mod backup;
 mod former_home;
 mod reminders;
+mod updates;
 
 use reminders::{Reminder, Reminders};
 use std::sync::Mutex;
@@ -421,25 +422,21 @@ async fn sync_reminders(
 /// The version there is to update to, if any.
 #[tauri::command]
 async fn check_for_update(app: AppHandle) -> Result<Option<String>, String> {
-    let update = find_update(&app).await?;
+    let update = updates::find(app.updater_builder(), updates::LIMITS).await?;
     Ok(update.map(|update| update.version))
 }
 
+/// Held until the app restarts. The window starts one at a time, but forgets
+/// about it when it reloads, and a second must not replace the app meanwhile.
+static INSTALLING: tauri::async_runtime::Mutex<()> = tauri::async_runtime::Mutex::const_new(());
+
+/// Restarts the app when it is done, unless this is already the latest version.
 #[tauri::command]
 async fn install_update(app: AppHandle) -> Result<(), String> {
-    if let Some(update) = find_update(&app).await? {
-        update
-            .download_and_install(|_, _| {}, || {})
-            .await
-            .map_err(|error| error.to_string())?;
-        app.restart();
-    }
-    Ok(())
-}
-
-async fn find_update(app: &AppHandle) -> Result<Option<tauri_plugin_updater::Update>, String> {
-    let updater = app.updater().map_err(|error| error.to_string())?;
-    updater.check().await.map_err(|error| error.to_string())
+    let Ok(_installing) = INSTALLING.try_lock() else {
+        return Err("an update is already being installed.".into());
+    };
+    updates::install(app.updater_builder(), updates::LIMITS, || app.restart()).await
 }
 
 /// Never edit one of these files once it has shipped: SQLx refuses to open a

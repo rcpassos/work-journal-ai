@@ -76,7 +76,7 @@ Put them in `~/Library/Application Support/com.rafaelpassos.work-journal/setting
 
 The journal is `work-journal.db`, a SQLite file in that same folder. A copy is made every day in `backups` beside it, and the newest 30 are kept. To go back to one, quit the app and put it in place of `work-journal.db`.
 
-The app uses the network only when you check for updates.
+The app uses the network only when you check for updates. A check gives up after 30 seconds, and a download after a minute in which nothing arrives or half an hour in all. You can then try again, and the installed version stays as it was.
 
 ## Development
 

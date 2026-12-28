@@ -22,6 +22,8 @@ What changed in each released version, newest first. Every `vX.Y.Z` section here
 - Completing a task, or moving it to another time, while macOS is still asking to allow notifications no longer leaves its old reminder behind.
 - When macOS does not take a reminder, the window says so and offers to try again. The task itself is saved either way.
 - Reminders are set as soon as you come back to the window after allowing them in System Settings.
+- Checking for updates and downloading one no longer wait for ever when the connection stalls. The window says so, and the installed version stays as it was.
+- The button to update stays after a failed update, to try again. "Updating…" stays on screen until it is over, though the window is left meanwhile.
 
 ## 0.23.1 — 2026-12-27
 

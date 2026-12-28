@@ -1061,3 +1061,105 @@ it('leaves a task alone when the reminder answered is of its former time', async
   expect(await journal.tasks()).toMatchObject([{ text: 'Call Ana', schedule: { time: '16:00' } }])
   expect(await journal.log(today, today)).toEqual([])
 })
+
+/** Has every check and update wait for the end the test gives it. */
+function holdUpdates() {
+  const held: { answer: (version: string | null) => Promise<void>; fail: () => Promise<void> }[] = []
+  const hold = () =>
+    new Promise<never>((resolve, reject) => {
+      held.push({
+        answer: (version) => act(async () => resolve(version as never)),
+        // Tauri rejects with the string a command failed with.
+        fail: () => act(async () => reject('too slow')),
+      })
+    })
+  desktop.checkForUpdate.mockImplementation(hold)
+  desktop.installUpdate.mockImplementation(hold)
+  return held
+}
+const updateButton = () => screen.queryByRole('button', { name: 'Update to 0.24.0 and restart' })
+const status = () => screen.getByRole('status').textContent!.trim()
+
+it('stops checking for updates when that fails, and can check again', async () => {
+  const held = holdUpdates()
+  open()
+  send({ kind: 'checkForUpdate' })
+  expect(status()).toBe('Checking for updates…')
+  await held[0].fail()
+  expect(status()).toBe('That did not work: too slow')
+
+  send({ kind: 'checkForUpdate' })
+  expect(status()).toBe('Checking for updates…')
+  await held[1].answer('0.24.0')
+  expect(status()).toBe('')
+  expect(updateButton()).toBeTruthy()
+  expect(desktop.installUpdate).not.toHaveBeenCalled()
+})
+
+it('says when this is the latest version', async () => {
+  open()
+  send({ kind: 'checkForUpdate' })
+  await waitFor(() => expect(status()).toBe('This is the latest version.'))
+  expect(updateButton()).toBeNull()
+})
+
+it('checks once however often it is asked meanwhile', async () => {
+  const held = holdUpdates()
+  open()
+  send({ kind: 'checkForUpdate' })
+  leave()
+  send({ kind: 'checkForUpdate' })
+  expect(held).toHaveLength(1)
+  expect(status()).toBe('Checking for updates…')
+  await held[0].answer(null)
+  expect(status()).toBe('This is the latest version.')
+})
+
+it('offers a failed update again, and installs it once however often it is pressed', async () => {
+  const held = holdUpdates()
+  open()
+  send({ kind: 'checkForUpdate' })
+  await held[0].answer('0.24.0')
+
+  const button = updateButton()!
+  act(() => {
+    button.click()
+    button.click()
+  })
+  expect(desktop.installUpdate).toHaveBeenCalledTimes(1)
+  expect(updateButton()).toBeNull()
+  // Neither leaving nor another check says it is over.
+  leave()
+  await comeBack()
+  send({ kind: 'checkForUpdate' })
+  expect(desktop.checkForUpdate).toHaveBeenCalledTimes(1)
+  expect(status()).toBe('Updating…')
+
+  await held[1].fail()
+  expect(status()).toBe('That did not work: too slow')
+  await userEvent.click(updateButton()!)
+  expect(status()).toBe('Updating…')
+  expect(desktop.installUpdate).toHaveBeenCalledTimes(2)
+})
+
+it('says what else failed during an update', async () => {
+  const held = holdUpdates()
+  journal.complete = () => Promise.reject(new Error('disk full'))
+  open()
+  send({ kind: 'checkForUpdate' })
+  send({ kind: 'complete', id: 'any', date: today, time: '15:00' })
+  await waitFor(() => expect(status()).toBe('Checking for updates… That did not work: disk full'))
+  await held[0].answer('0.24.0')
+  expect(status()).toBe('That did not work: disk full')
+})
+
+it('offers no update that turned out to be gone', async () => {
+  const held = holdUpdates()
+  open()
+  send({ kind: 'checkForUpdate' })
+  await held[0].answer('0.24.0')
+  await userEvent.click(updateButton()!)
+  await held[1].answer(null)
+  expect(status()).toBe('This is the latest version.')
+  expect(updateButton()).toBeNull()
+})
