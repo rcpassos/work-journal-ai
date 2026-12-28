@@ -148,6 +148,41 @@ it.each([
   expect(await journal.tasks()).toMatchObject([{ schedule: { date: saved } }])
 })
 
+/** Opens a task done today, whose project another one starts with. */
+async function openReview() {
+  await add('Kept #acme')
+  const id = await add('[] Review every day #ac')
+  await journal.complete(id, today, null)
+  open()
+  await userEvent.click(await screen.findByRole('button', { name: 'Later (1)' }))
+  await userEvent.click(screen.getByRole('button', { name: /^Review/ }))
+  return within(screen.getByRole('form')).getByRole('status')
+}
+
+it('says when a repeating task is due next though its project could be finished', async () => {
+  const said = await openReview()
+  await userEvent.click(field('Date'))
+  set('Date', today)
+  expect(document.activeElement).toBe(field('Date'))
+  expect(within(said).getByText('Tomorrow, every day')).toBeTruthy()
+  await save()
+  await waitFor(() => expect(screen.queryByRole('form')).toBeNull())
+  expect(await journal.tasks()).toMatchObject([{ project: 'ac', schedule: { date: shiftDay(today, 1) } }])
+  expect(section('Done').getByText('Review')).toBeTruthy()
+})
+
+it('says when a task is due while Tab finishes its project', async () => {
+  const said = await openReview()
+  expect(document.activeElement).toBe(field('Task'))
+  expect(said.textContent).toBe('Tomorrow, every day · Tab for #acme')
+  await userEvent.tab()
+  expect(document.activeElement).toBe(field('Task'))
+  expect((field('Task') as HTMLInputElement).value).toBe('Review #acme ')
+  expect(said.textContent).toBe('Tomorrow, every day')
+  await save()
+  await waitFor(async () => expect(await journal.tasks()).toMatchObject([{ project: 'acme' }]))
+})
+
 it('says a stopped task starts again after the last day it was done', async () => {
   const id = await add('[] Review every day')
   await journal.complete(id, today, null)
@@ -1082,8 +1117,10 @@ function holdRefreshes() {
   }
   return held
 }
-const failRefreshes = () => vi.spyOn(journal, 'tasks').mockRejectedValue(new Error('disk busy'))
+const failRefreshes = (read: 'tasks' | 'log' | 'projects' = 'tasks') =>
+  vi.spyOn(journal, read).mockRejectedValue(new Error('disk busy'))
 const cannotRefresh = () => screen.queryByText('Could not refresh the screen: disk busy')
+const refresh = () => userEvent.click(screen.getByRole('button', { name: 'Refresh' }))
 const comeBack = () => act(async () => void window.dispatchEvent(new Event('focus')))
 const leave = () => act(() => void window.dispatchEvent(new Event('blur')))
 
@@ -1098,7 +1135,6 @@ it('keeps an entry saved when only the refresh after it fails', async () => {
   await userEvent.keyboard('{Enter}')
 
   // Only the read is tried again, as often as it takes.
-  const refresh = () => userEvent.click(screen.getByRole('button', { name: 'Refresh' }))
   await refresh()
   expect(cannotRefresh()).toBeTruthy()
   reads.mockRestore()
@@ -1244,6 +1280,90 @@ it('closes a task that was saved though the refresh fails', async () => {
   expect(screen.queryByText(/That did not work/)).toBeNull()
 })
 
+const moveToTomorrow = () =>
+  userEvent.click(screen.getByRole('button', { name: 'Move Send invoice to tomorrow' }))
+
+it('moves a task to tomorrow with the description just saved, though the refresh after it failed', async () => {
+  await add('[] Send invoice')
+  open()
+  await userEvent.click(await screen.findByRole('button', { name: 'Send invoice' }))
+  await userEvent.type(field('Description'), 'Include reference 313')
+  vi.spyOn(journal, 'tasks').mockRejectedValueOnce(new Error('disk busy'))
+  await save()
+  await waitFor(() => expect(cannotRefresh()).toBeTruthy())
+  await moveToTomorrow()
+  await waitFor(() => expect(cannotRefresh()).toBeNull())
+  expect(await journal.tasks()).toMatchObject([
+    { text: 'Send invoice', details: 'Include reference 313', schedule: { date: shiftDay(today, 1) } },
+  ])
+})
+
+it('moves a task to tomorrow with the line, project and time saved since it was read', async () => {
+  await add('[] Send invoice today 09:00')
+  open()
+  await userEvent.click(await screen.findByRole('button', { name: /^Send invoice/ }))
+  await userEvent.clear(field('Task'))
+  await userEvent.type(field('Task'), 'Send both invoices #acme')
+  set('Time', '15:00')
+  const stored = journal.tasks
+  const held = holdRefreshes()
+  await save()
+  await waitFor(() => expect(held).toHaveLength(1))
+  await moveToTomorrow()
+  await waitFor(() => expect(held).toHaveLength(2))
+  expect(await stored()).toMatchObject([
+    {
+      text: 'Send both invoices',
+      project: 'acme',
+      schedule: { date: shiftDay(today, 1), time: '15:00', repeat: null },
+    },
+  ])
+})
+
+it.each<[string, (id: string) => Promise<unknown>]>([
+  ['deleted', (id) => journal.remove('task', id)],
+  ['completed', (id) => journal.complete(id, null, null)],
+  ['made repeating', (id) => reschedule(id, 'today every day')],
+  ['moved to a later day', (id) => reschedule(id, 'in 3 days')],
+])('leaves a task that was %s since it was read as it is when asked to move it', async (_, change) => {
+  const id = await add('[] Send invoice')
+  open()
+  await screen.findByText('Send invoice')
+  await change(id)
+  const stored = async () => [await journal.tasks(), await journal.log(today, today)]
+  const before = await stored()
+  await moveToTomorrow()
+  // The move is over once the screen shows the task as it is.
+  await waitFor(() => expect(screen.queryByRole('button', { name: /to tomorrow$/ })).toBeNull())
+  expect(await stored()).toEqual(before)
+})
+const reschedule = (id: string, when: string) =>
+  journal.editTask(id, { ...parseTask(`Send invoice ${when}`, new Date())!, details: null })
+
+it('only reads again on Refresh, after an edit and a move to tomorrow', async () => {
+  const id = await add('[] Send invoice')
+  open()
+  await userEvent.click(await screen.findByRole('button', { name: 'Send invoice' }))
+  await userEvent.type(field('Description'), 'Include reference 313')
+  const reads = failRefreshes()
+  await save()
+  await waitFor(() => expect(reads).toHaveBeenCalledTimes(1))
+  await moveToTomorrow()
+  await waitFor(() => expect(reads).toHaveBeenCalledTimes(2))
+  reads.mockRestore()
+  expect(await journal.tasks()).toMatchObject([
+    { details: 'Include reference 313', schedule: { date: shiftDay(today, 1) } },
+  ])
+
+  // Doing either again would show on a task changed since.
+  await reschedule(id, 'today')
+  const before = await journal.tasks()
+  await userEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+  await waitFor(() => expect(cannotRefresh()).toBeNull())
+  expect(section('To do').getByText('Today')).toBeTruthy()
+  expect(await journal.tasks()).toEqual(before)
+})
+
 it('says what an action did beside a refresh that fails, until the window is left', async () => {
   await add('Send invoice')
   open()
@@ -1350,6 +1470,105 @@ it.each<[string, (request: ReturnType<typeof holdReminders>[number]) => Promise<
   await end(held[0])
   expect(remindersOff()).toBeNull()
   expect(remindersFailed()).toBeNull()
+})
+
+it.each(['log', 'projects'] as const)('reminds of what Siri added though the %s cannot be read', async (read) => {
+  open()
+  await waitFor(() => expect(desktop.syncReminders).toHaveBeenCalledTimes(1))
+  const reads = failRefreshes(read)
+  send({ kind: 'add', text: 'Task Phone tomorrow 11:00' })
+  await waitFor(() => expect(desktop.syncReminders).toHaveBeenCalledTimes(2))
+  const saved = await journal.tasks()
+  expect(saved).toHaveLength(1)
+  expect(desktop.syncReminders).toHaveBeenLastCalledWith([
+    { id: saved[0].id, text: 'Phone', date: tomorrow, time: '11:00' },
+  ])
+  await waitFor(() => expect(cannotRefresh()).toBeTruthy())
+
+  // Only the screen was behind.
+  reads.mockRestore()
+  await refresh()
+  expect(await screen.findByText('Phone')).toBeTruthy()
+  expect(cannotRefresh()).toBeNull()
+  expect(desktop.syncReminders).toHaveBeenCalledTimes(2)
+  expect(await journal.tasks()).toEqual(saved)
+})
+
+it.each(['log', 'projects'] as const)('drops the reminder of a completed task though the %s cannot be read', async (read) => {
+  await add(`[] Call Ana ${tomorrow} 15:00`)
+  const held = holdReminders()
+  open()
+  await userEvent.click(await screen.findByRole('button', { name: 'Later (1)' }))
+  failRefreshes(read)
+  await userEvent.click(screen.getByRole('checkbox', { name: 'Complete Call Ana' }))
+  await waitFor(() => expect(held.map(({ texts }) => texts)).toEqual([['Call Ana 15:00'], []]))
+})
+
+it.each(['log', 'projects'] as const)('moves a reminder with its task though the %s cannot be read', async (read) => {
+  await add(`[] Call Ana ${tomorrow} 15:00`)
+  const held = holdReminders()
+  open()
+  await userEvent.click(await screen.findByRole('button', { name: 'Later (1)' }))
+  await userEvent.click(screen.getByRole('button', { name: /^Call Ana/ }))
+  set('Time', '16:00')
+  failRefreshes(read)
+  await save()
+  await waitFor(() => expect(held.map(({ texts }) => texts)).toEqual([['Call Ana 15:00'], ['Call Ana 16:00']]))
+})
+
+it.each(['before', 'after'])('sets no reminders from an older read that lands %s the newest', async (when) => {
+  failRefreshes('projects')
+  const reminders = holdReminders()
+  const reads = holdRefreshes()
+  open()
+  await add(`[] Call Ana ${tomorrow} 15:00`)
+  await comeBack()
+  const [older, newest] = reads
+  for (const read of when === 'before' ? [older, newest] : [newest, older]) await read.land()
+  expect(reminders.map(({ texts }) => texts)).toEqual([['Call Ana 15:00']])
+})
+
+it('leaves the reminders as they are while the tasks cannot be read', async () => {
+  await add(`[] Call Ana ${tomorrow} 15:00`)
+  const held = holdReminders()
+  open()
+  await waitFor(() => expect(held).toHaveLength(1))
+  failRefreshes('projects')
+  const reads = failRefreshes()
+  await add(`[] Pay rent ${tomorrow} 16:00`)
+  await comeBack()
+  expect(cannotRefresh()).toBeTruthy()
+  expect(held).toHaveLength(1)
+
+  reads.mockRestore()
+  await refresh()
+  await waitFor(() => expect(held).toHaveLength(2))
+  expect(held[1].texts).toEqual(['Call Ana 15:00', 'Pay rent 16:00'])
+})
+
+it('keeps trying for reminders macOS did not take though the rest cannot be read', async () => {
+  await add(`[] Call Ana ${tomorrow} 15:00`)
+  failRefreshes('projects')
+  const held = holdReminders()
+  open()
+  await waitFor(() => expect(held).toHaveLength(1))
+  await held[0].answer(false)
+  expect(remindersOff()).toBeTruthy()
+
+  await comeBack()
+  await waitFor(() => expect(held).toHaveLength(2))
+  await held[1].fail()
+  expect(remindersFailed()).toBeTruthy()
+  expect(cannotRefresh()).toBeTruthy()
+
+  await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
+  await waitFor(() => expect(held).toHaveLength(3))
+  await held[2].answer(true)
+  expect(remindersFailed()).toBeNull()
+  expect(remindersOff()).toBeNull()
+  await comeBack()
+  expect(held.map(({ texts }) => texts)).toEqual(Array(3).fill(['Call Ana 15:00']))
+  expect(await journal.tasks()).toHaveLength(1)
 })
 
 it('leaves a task alone when the reminder answered is of its former time', async () => {
