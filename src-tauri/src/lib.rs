@@ -312,8 +312,7 @@ fn build_tray(app: &AppHandle, open: Option<&str>, speak: Option<&str>) -> tauri
     )?;
 
     TrayIconBuilder::with_id("tray")
-        .icon(tauri::include_image!("icons/tray-icon.png"))
-        .icon_as_template(true)
+        .icon_templated(tauri::include_image!("icons/tray-icon.png"))
         .menu(&menu)
         .on_menu_event(move |app, event| match event.id().as_ref() {
             "open" => show(app),
@@ -362,7 +361,7 @@ async fn write_journal(
 async fn write(pool: &sqlx::SqlitePool, statements: Vec<Statement>) -> Result<(), String> {
     let mut transaction = pool.begin().await.map_err(|error| error.to_string())?;
     for Statement { sql, params } in statements {
-        let mut query = sqlx::query(&sql);
+        let mut query = sqlx::query(sqlx::AssertSqlSafe(sql));
         for param in params {
             query = match param {
                 serde_json::Value::Null => query.bind(None::<String>),

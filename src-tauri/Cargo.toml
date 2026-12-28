@@ -8,7 +8,7 @@ authors = ["Rafael Passos"]
 license = "MIT"
 repository = "https://github.com/rcpassos/work-journal-ai"
 edition = "2021"
-rust-version = "1.77.2"
+rust-version = "1.94"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
@@ -25,18 +25,18 @@ log = "0.4"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 # The same sqlx as the SQL plugin, to use the connections it already has open.
-sqlx = { version = "0.8", default-features = false, features = ["sqlite", "runtime-tokio"] }
-tauri = { version = "^2.11.3", features = ["tray-icon", "image-png"] }
+sqlx = { version = "0.9.1", default-features = false, features = ["sqlite", "runtime-tokio"] }
+tauri = { version = "^2.13.1", features = ["tray-icon", "image-png"] }
 tauri-plugin-autostart = "~2.5.1"
 tauri-plugin-clipboard-manager = "~2.3.2"
 tauri-plugin-deep-link = "~2.4.10"
 tauri-plugin-global-shortcut = "2"
 tauri-plugin-log = "2"
-tauri-plugin-sql = { version = "~2.4.0", features = ["sqlite"] }
-tauri-plugin-updater = "~2.11.0"
+tauri-plugin-sql = { version = "~2.7.0", features = ["sqlite"] }
+tauri-plugin-updater = "~2.14.1"
 
 [dev-dependencies]
-tauri = { version = "^2.11.3", features = ["test"] }
+tauri = { version = "^2.13.1", features = ["test"] }
 tempfile = "3.27"
 
 [target.'cfg(target_os = "macos")'.dependencies]
