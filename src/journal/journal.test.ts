@@ -18,6 +18,9 @@ const at = (day: number, hour: number, minute = 0) => new Date(2026, 11, day, ho
 const add = (line: string, day = '2026-12-28') => journal.add(parseEntry(line, now)!, day)
 const edit = async (id: string, line: string, details: string | null = null) =>
   journal.editTask(id, { ...parseTask(line, now)!, details }, await task(id))
+const note = async (id: string) =>
+  (await journal.log('2026-12-28', '2026-12-28')).find((one) => one.id === id)!
+const editNote = async (id: string, line: string) => journal.editNote(id, parseEntry(line, now)!, await note(id))
 const task = async (id: string) => (await journal.tasks()).find((one) => one.id === id)!
 const when = ({ schedule }: Task) => schedule && [schedule.date, schedule.time].filter(Boolean).join(' ')
 const complete = async (id: string) => {
@@ -71,7 +74,7 @@ describe('the log', () => {
 
   it('edits and deletes a note', async () => {
     const id = await add('Fixd login')
-    await journal.editNote(id, parseEntry('Fixed login #acme', now)!)
+    expect(await editNote(id, 'Fixed login #acme')).toBe('saved')
     expect(await journal.log('2026-12-28', '2026-12-28')).toMatchObject([
       { text: 'Fixed login', project: 'acme', time: '10:00' },
     ])
@@ -85,6 +88,30 @@ describe('the log', () => {
   ])('files the note "%s" under its project', async (line, text) => {
     await add(line)
     expect(await journal.log('2026-12-28', '2026-12-28')).toMatchObject([{ text, project: 'acme' }])
+  })
+})
+
+describe('a note changed from an older version of it', () => {
+  it.each(['Send invoice today', '[] Send invoice', 'Send invoice #globex'])(
+    'changes nothing when "%s" would replace a newer line, and says which',
+    async (line) => {
+      const id = await add('Send invoice')
+      const from = await note(id)
+      await editNote(id, 'Send invoice 313 #acme')
+      const before = await stored()
+      const newer = { text: 'Send invoice 313', project: 'acme' }
+      expect(await journal.editNote(id, parseEntry(line, now)!, from)).toEqual(newer)
+      expect(await stored()).toEqual(before)
+      expect(await journal.editNote(id, parseEntry(line, now)!, newer)).toBe('saved')
+    },
+  )
+
+  it('takes a line that is stored already', async () => {
+    const id = await add('Send invoice')
+    const from = await note(id)
+    await editNote(id, 'Send invoice 313 #acme')
+    expect(await journal.editNote(id, parseEntry('Send invoice 313 #acme', now)!, from)).toBe('saved')
+    expect(await note(id)).toMatchObject({ text: 'Send invoice 313', project: 'acme' })
   })
 })
 
@@ -130,9 +157,10 @@ describe('tasks', () => {
 
   it('can start as a note', async () => {
     const id = await add('Send invoice #acme')
-    const task = parseTask('Send invoice #acme every friday 9:00', now)!
+    const typed = parseEntry('[] Send invoice #acme every friday 9:00', now)!
+    const from = await note(id)
     // A double click must not make two, or fail.
-    await Promise.all([journal.makeTask(id, task), journal.makeTask(id, task)])
+    await Promise.all([journal.editNote(id, typed, from), journal.editNote(id, typed, from)])
     expect(await journal.log('2026-12-28', '2026-12-28')).toEqual([])
     expect(await journal.tasks()).toMatchObject([{ text: 'Send invoice', project: 'acme' }])
     await complete(id)
@@ -141,9 +169,10 @@ describe('tasks', () => {
 
   it('starts from the note as it is stored once its turn comes, with its date counted from when it was written', async () => {
     const id = await add('Send invoice')
+    const from = await note(id)
     now = at(30, 9)
     await Promise.all([
-      journal.editNote(id, parseEntry('Send invoice 313 #acme tomorrow 15:00', now)!),
+      journal.editNote(id, parseEntry('Send invoice 313 #acme tomorrow 15:00', now)!, from),
       journal.makeTask(id),
     ])
     const [task, ...others] = await journal.tasks()
@@ -155,11 +184,11 @@ describe('tasks', () => {
 
   it('starts from what was typed when a note is edited into one', async () => {
     const id = await add('Send invoice')
-    await journal.editNote(id, parseEntry('Send invoice 313', now)!)
-    expect(await journal.makeTask(id, parseTask('Call Ana today', now)!)).toBe(true)
+    expect(await editNote(id, '[] Call Ana today')).toBe('saved')
     expect((await journal.tasks()).map((task) => [task.text, when(task)])).toEqual([
       ['Call Ana', '2026-12-28'],
     ])
+    expect((await stored()).notes).toEqual([])
   })
 
   it.each<[string, (id: string) => Promise<unknown>]>([
@@ -167,16 +196,18 @@ describe('tasks', () => {
     [
       'made a task and changed',
       async (id) => {
-        await journal.makeTask(id, parseTask('Send invoice', now)!)
+        await journal.makeTask(id)
         await edit(id, 'Send invoice 313 tomorrow', 'Include the VAT number')
       },
     ],
   ])('does not make a task of a note that was just %s', async (_, change) => {
     const id = await add('Send invoice')
+    const from = await note(id)
     await change(id)
     const before = await stored()
     expect(await journal.makeTask(id)).toBe(false)
-    expect(await journal.makeTask(id, parseTask('Call Ana', now)!)).toBe(false)
+    expect(await journal.editNote(id, parseEntry('[] Call Ana', now)!, from)).toBe('gone')
+    expect(await journal.editNote(id, parseEntry('Call Ana', now)!, from)).toBe('gone')
     expect(await stored()).toEqual(before)
   })
 

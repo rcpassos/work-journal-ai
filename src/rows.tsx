@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Check, ListTodo, Moon, Trash2 } from 'lucide-react'
 import { EditLine } from './EntryLine'
 import { joinProject, parseEntry, type Entry } from './journal/entry'
-import type { EditOutcome, LogItem, Task, TaskChange } from './journal/journal'
+import type { EditOutcome, LogItem, NoteOutcome, Task, TaskChange, Words } from './journal/journal'
 import { canWait, formatSchedule } from './journal/schedule'
 import { TaskEditor } from './TaskEditor'
 
@@ -78,25 +78,39 @@ export function TaskRow({
   )
 }
 
+/** A note being changed. */
+export interface NoteEdit {
+  /** The note as it was when its line opened. */
+  item: LogItem
+  text: string
+  saving: boolean
+  /** Why it was not saved, when something else happened to the note. */
+  refused: Exclude<NoteOutcome, 'saved'> | null
+}
+
 export function LogRow({
   item,
+  edit,
   projects,
   added,
   onUndo,
   onMakeTask,
   onEdit,
+  onSave,
   onRemove,
 }: {
   item: LogItem
+  edit: NoteEdit | undefined
   projects: string[]
   added: boolean
   onUndo: () => void
   onMakeTask: () => void
-  /** With a task when the note turns out to be one. */
-  onEdit: (entry: Entry) => void
+  /** With null when nothing is to be changed after all. */
+  onEdit: (edit: NoteEdit | null) => void
+  /** Takes what was typed, a task when the note turns out to be one, and what it may replace. */
+  onSave: (edit: NoteEdit, entry: Entry, from: Words) => void
   onRemove: () => void
 }) {
-  const [editing, setEditing] = useState(false)
   const isNote = item.kind === 'note'
   return (
     <Row
@@ -116,21 +130,13 @@ export function LogRow({
         </span>
       }
       editor={
-        editing && (
-          <EditLine
-            label={`Edit ${item.text}`}
-            value={joinProject(item)}
-            parse={(text) => parseEntry(text, new Date())}
-            projects={projects}
-            onSave={(entry) => {
-              setEditing(false)
-              onEdit(entry)
-            }}
-            onCancel={() => setEditing(false)}
-          />
-        )
+        edit && <NoteEditor edit={edit} projects={projects} onEdit={onEdit} onSave={onSave} />
       }
-      onEdit={isNote ? () => setEditing(true) : undefined}
+      onEdit={
+        isNote
+          ? () => onEdit({ item, text: joinProject(item), saving: false, refused: null })
+          : undefined
+      }
       onRemove={item.occurrence === null ? onRemove : undefined}
       actions={
         isNote && (
@@ -140,6 +146,68 @@ export function LogRow({
         )
       }
     />
+  )
+}
+
+function NoteEditor({
+  edit,
+  projects,
+  onEdit,
+  onSave,
+}: { edit: NoteEdit } & Pick<React.ComponentProps<typeof LogRow>, 'projects' | 'onEdit' | 'onSave'>) {
+  const { item, text, saving, refused } = edit
+  const entry = parseEntry(text, new Date())
+  const cancel = () => onEdit(null)
+
+  function save() {
+    if (saving) return
+    if (entry === null || text === joinProject(item)) cancel()
+    else onSave(edit, entry, item)
+  }
+
+  return (
+    <div className="min-w-0 flex-1">
+      <EditLine
+        label={`Edit ${item.text}`}
+        text={text}
+        entry={entry}
+        // Not when it is back in sight with something typed: the focus may be in use.
+        autoFocus={text === joinProject(item)}
+        saving={saving}
+        projects={projects}
+        onType={(text) => onEdit({ ...edit, text })}
+        onSave={save}
+        // Leaving the line does not answer what it was refused for.
+        onBlur={() => refused === null && save()}
+        onCancel={cancel}
+      />
+      {refused !== null && (
+        <div role="alert" className="space-y-1 px-2 text-xs">
+          {refused === 'gone' ? (
+            <p>
+              Not saved: this note was deleted or made a task in the meantime. Copy what you want to
+              keep into a new entry, then cancel.
+            </p>
+          ) : (
+            <>
+              <p>Not saved: this note was changed in the meantime. It now says:</p>
+              <p className="break-words select-text">{joinProject(refused)}</p>
+              <button
+                type="button"
+                disabled={entry === null || saving}
+                className="mr-1 rounded border border-line px-2 py-0.5 font-medium hover:border-amber disabled:opacity-50"
+                onClick={() => entry && onSave(edit, entry, refused)}
+              >
+                Use mine
+              </button>
+            </>
+          )}
+          <button type="button" className="rounded px-2 py-0.5 text-soft hover:text-ink" onClick={cancel}>
+            Cancel
+          </button>
+        </div>
+      )}
+    </div>
   )
 }
 

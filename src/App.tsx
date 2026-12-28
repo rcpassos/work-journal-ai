@@ -4,9 +4,9 @@ import type { Desktop, Message } from './desktop'
 import { EntryLine, type EntryLineHandle } from './EntryLine'
 import { dayOf, formatDay, monthOf, nameDay, shiftDay, weekOf } from './journal/days'
 import type { Entry } from './journal/entry'
-import { remindersFor, type EditOutcome, type Journal, type LogItem, type Task } from './journal/journal'
+import { remindersFor, type Journal, type LogItem, type Task, type Words } from './journal/journal'
 import { logAsMarkdown, standupAsMarkdown } from './journal/markdown'
-import { LogRow, TaskRow } from './rows'
+import { LogRow, TaskRow, type NoteEdit } from './rows'
 
 /** How long a spoken entry stays on screen before the window goes away. */
 const SPOKEN_STAYS_MS = 2000
@@ -33,6 +33,8 @@ export default function App({ journal, desktop }: { journal: Journal; desktop: D
   const [notRead, setNotRead] = useState<string | null>(null)
   /** The tasks being edited, as they were when their editors opened. */
   const [held, setHeld] = useState<Task[]>([])
+  /** The notes being changed, on whatever day they are. */
+  const [edits, setEdits] = useState<NoteEdit[]>([])
   const [found, setFound] = useState<LogItem[]>([])
   const [showLater, setShowLater] = useState(false)
   const [added, setAdded] = useState<string | null>(null)
@@ -88,6 +90,15 @@ export default function App({ journal, desktop }: { journal: Journal; desktop: D
     // Apart from the action: one that is done stays done when this fails.
     reload()
     return true
+  }
+
+  /** Does something, and answers what came of it, or null when it failed. */
+  async function attempt<Result>(action: () => Promise<Result>): Promise<Result | null> {
+    let result: Result | null = null
+    await run(async () => {
+      result = await action()
+    })
+    return result
   }
 
   // One at a time: asking again while one is under way changes nothing, so no
@@ -291,6 +302,8 @@ export default function App({ journal, desktop }: { journal: Journal; desktop: D
   const laterOpen = showLater || later.some((task) => task.id === added)
   const searching = term.trim() !== ''
   const projects = loaded?.projects ?? []
+  // Leaving a note's line saves it, and what it was left for may hide it.
+  const unsaved = edits.find(({ item, saving }) => !saving && (searching || item.day !== day))
 
   const taskRow = (task: Task) => (
     <TaskRow
@@ -304,22 +317,38 @@ export default function App({ journal, desktop }: { journal: Journal; desktop: D
         run(() => journal.complete(task.id, task.schedule?.date ?? null, task.schedule?.time ?? null))
       }
       onPostpone={() => run(() => journal.postpone(task.id))}
-      onEdit={async (change, from) => {
-        let outcome: EditOutcome | null = null
-        await run(async () => {
-          outcome = await journal.editTask(task.id, change, from)
-        })
-        return outcome
-      }}
+      onEdit={(change, from) => attempt(() => journal.editTask(task.id, change, from))}
       onRemove={() => run(() => journal.remove('task', task.id))}
     />
   )
-  const makeTask = (id: string, typed?: Entry) =>
-    run(async () => {
-      if (!(await journal.makeTask(id, typed))) return
-      setAdded(id)
-      setMessage('Now a task.')
+  const nowTask = (id: string) => {
+    setAdded(id)
+    setMessage('Now a task.')
+  }
+
+  const changeEdit = (id: string, edit: NoteEdit | null) =>
+    setEdits((edits) => {
+      if (edit === null) return edits.filter(({ item }) => item.id !== id)
+      const open = edits.some(({ item }) => item.id === id)
+      return open ? edits.map((one) => (one.item.id === id ? edit : one)) : [...edits, edit]
     })
+
+  async function saveNote(edit: NoteEdit, entry: Entry, from: Words) {
+    const { id } = edit.item
+    changeEdit(id, { ...edit, saving: true })
+    const outcome = await attempt(async () => {
+      const outcome = await journal.editNote(id, entry, from)
+      if (outcome === 'saved' && entry.kind === 'task') nowTask(id)
+      return outcome
+    })
+    changeEdit(id, outcome === 'saved' ? null : { ...edit, saving: false, refused: outcome })
+  }
+
+  // As with tasks, a note keeps its place while it is being changed.
+  const log = loaded?.day === day && [
+    ...edits.map(({ item }) => item).filter((item) => item.day === day && !loaded.log.some(({ id }) => id === item.id)),
+    ...loaded.log,
+  ]
   const logRow = (item: LogItem) => (
     <LogRow
       key={item.occurrence ?? item.id}
@@ -327,10 +356,14 @@ export default function App({ journal, desktop }: { journal: Journal; desktop: D
       projects={projects}
       added={item.id === added}
       onUndo={() => run(() => journal.undo(item))}
-      onMakeTask={() => makeTask(item.id)}
-      onEdit={(entry) =>
-        entry.kind === 'task' ? makeTask(item.id, entry) : run(() => journal.editNote(item.id, entry))
+      onMakeTask={() =>
+        run(async () => {
+          if (await journal.makeTask(item.id)) nowTask(item.id)
+        })
       }
+      edit={edits.find((edit) => edit.item.id === item.id)}
+      onEdit={(edit) => changeEdit(item.id, edit)}
+      onSave={saveNote}
       onRemove={() => run(() => journal.remove(item.kind, item.id))}
     />
   )
@@ -419,7 +452,7 @@ export default function App({ journal, desktop }: { journal: Journal; desktop: D
               </section>
             )}
             <Section title="Done" empty={loaded?.day === day && 'Nothing logged on this day.'}>
-              {loaded?.day === day && loaded.log.map(logRow)}
+              {log && log.map(logRow)}
             </Section>
           </>
         )}
@@ -434,6 +467,19 @@ export default function App({ journal, desktop }: { journal: Journal; desktop: D
         <span role="status" className="ml-auto">
           {updating} {message || (remindersOff && 'Reminders are off in System Settings › Notifications.')}
         </span>
+        {unsaved && (
+          <span role="alert" className="text-danger">
+            A note is not saved.
+            <CopyButton
+              onClick={() => {
+                setTerm('')
+                setDay(unsaved.item.day)
+              }}
+            >
+              Show
+            </CopyButton>
+          </span>
+        )}
         {notRead !== null && (
           <span role="alert" className="text-danger">
             Could not refresh the screen: {notRead}
