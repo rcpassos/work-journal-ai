@@ -40,6 +40,15 @@ export type TaskChange = Omit<Task, 'id' | 'anchor' | 'lastDone'>
  */
 export type EditOutcome = 'saved' | 'completed' | 'deleted' | Partial<Task>
 
+/** What a note says. */
+export type Words = Pick<Entry, 'text' | 'project'>
+
+/**
+ * What came of changing a note. It is refused when the note is no longer in the
+ * log, or with what is stored when that is newer than what was being changed.
+ */
+export type NoteOutcome = 'saved' | 'gone' | Words
+
 /** Something done: a note, or a task on the day it was ticked off. */
 export interface LogItem {
   kind: 'note' | 'task'
@@ -93,6 +102,19 @@ export function createJournal(database: Database, now: () => Date = () => new Da
       .map(toLogItem)
       .sort((one, other) => compare(one.day, other.day) || compare(one.at, other.at))
   }
+
+  async function readNote(id: string): Promise<(Words & { at: string }) | undefined> {
+    const [note] = await database.select<Words & { at: string }>(
+      'SELECT body AS text, project, captured_at AS at FROM notes WHERE id = ?',
+      [id],
+    )
+    return note
+  }
+
+  const noteToTask = (id: string, entry: Entry): Statement[] => [
+    { sql: 'DELETE FROM notes WHERE id = ?', params: [id] },
+    ...insertTask(id, entry),
+  ]
 
   function insertTask(id: string, entry: Entry): Statement[] {
     const { schedule, anchor } = opening({ schedule: null, anchor: null, lastDone: null }, entry.schedule)
@@ -202,33 +224,42 @@ export function createJournal(database: Database, now: () => Date = () => new Da
     }),
 
     /**
-     * Takes a note out of the log and puts it to do, under the same id. Unless
-     * something else was typed, the task is made from the stored note: the row
-     * that asks may be older. Answers whether it became one.
+     * Takes a note out of the log and puts it to do, under the same id. The task
+     * is made from the stored note: the row that asks may be older. Answers
+     * whether it became one.
      */
-    makeTask: inTurn(async (id: string, typed?: Entry): Promise<boolean> => {
-      const [note] = await database.select<{ text: string; project: string | null; at: string }>(
-        'SELECT body AS text, project, captured_at AS at FROM notes WHERE id = ?',
-        [id],
-      )
-      if (note === undefined) return false
+    makeTask: inTurn(async (id: string): Promise<boolean> => {
+      const note = await readNote(id)
       // "Tomorrow" is counted from when it was written.
-      const entry = typed ?? parseTask(joinProject(note), new Date(note.at))
-      if (entry === null) return false
-      await database.write([
-        { sql: 'DELETE FROM notes WHERE id = ?', params: [id] },
-        ...insertTask(id, entry),
-      ])
+      const entry = note && parseTask(joinProject(note), new Date(note.at))
+      if (!entry) return false
+      await database.write(noteToTask(id, entry))
       return true
     }),
 
-    editNote: inTurn(async (id: string, { text, project }: Entry): Promise<void> => {
-      await database.write([
-        {
-          sql: 'UPDATE notes SET body = ?, project = ?, edited_at = ? WHERE id = ?',
-          params: [text, project, now().toISOString(), id],
-        },
-      ])
+    /**
+     * Gives a note the line that was typed, which may make it a task. `from` is
+     * what it said when that began, which may be older than what is stored:
+     * nothing is saved over a newer line.
+     */
+    editNote: inTurn(async (id: string, typed: Entry, from: Words): Promise<NoteOutcome> => {
+      const note = await readNote(id)
+      if (note === undefined) return 'gone'
+      const line = joinProject(note)
+      if (line !== joinProject(from) && line !== joinProject(typed)) {
+        return { text: note.text, project: note.project }
+      }
+      await database.write(
+        typed.kind === 'task'
+          ? noteToTask(id, typed)
+          : [
+              {
+                sql: 'UPDATE notes SET body = ?, project = ?, edited_at = ? WHERE id = ?',
+                params: [typed.text, typed.project, now().toISOString(), id],
+              },
+            ],
+      )
+      return 'saved'
     }),
 
     /**

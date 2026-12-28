@@ -1652,15 +1652,121 @@ it('makes a task of the note just saved, though the refresh after it failed', as
   expect(await logged()).toEqual([])
 })
 
-it('makes a task of what is typed after [], though the note was saved since it was read', async () => {
+const noteLine = () => screen.getByRole<HTMLInputElement>('textbox', { name: 'Edit Send invoice' })
+const saveNote = async (id: string, line: string) => {
+  const item = (await journal.log(today, today)).find((item) => item.id === id)!
+  return journal.editNote(id, parseEntry(line, new Date())!, item)
+}
+
+it('asks before a note edited from an older row replaces what was just saved', async () => {
+  await add('Send invoice')
+  open()
+  await screen.findByText('Send invoice')
+  const reads = failRefreshes()
+  await editNote('Send invoice 313')
+  await waitFor(() => expect(cannotRefresh()).toBeTruthy())
+  reads.mockRestore()
+
+  await userEvent.click(screen.getByRole('button', { name: 'Send invoice' }))
+  await userEvent.type(noteLine(), ' #acme{Enter}')
+  expect(await screen.findByText('Send invoice 313')).toBeTruthy()
+  // Neither saving again nor leaving the line is an answer.
+  await userEvent.type(noteLine(), '{Enter}')
+  await userEvent.click(entryLine())
+  expect(noteLine().value).toBe('Send invoice #acme')
+  expect(await logged()).toEqual(['Send invoice 313'])
+
+  await userEvent.type(noteLine(), ' 313{Enter}')
+  await userEvent.clear(noteLine())
+  await userEvent.type(noteLine(), 'Send invoice 313 #acme')
+  await userEvent.click(screen.getByRole('button', { name: 'Use mine' }))
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'Use mine' })).toBeNull())
+  expect(await journal.log(today, today)).toMatchObject([{ text: 'Send invoice 313', project: 'acme' }])
+})
+
+it('leaves the newer note when an edit that was refused is cancelled', async () => {
   const id = await add('Send invoice')
   open()
   await screen.findByText('Send invoice')
-  await journal.editNote(id, parseEntry('Send invoice 313', new Date())!)
+  await saveNote(id, 'Send invoice 313')
+  await editNote('Call Ana')
+  await userEvent.click(await screen.findByRole('button', { name: 'Cancel' }))
+  expect(await screen.findByRole('button', { name: 'Send invoice 313' })).toBeTruthy()
+  expect(await logged()).toEqual(['Send invoice 313'])
+})
+
+it('asks before what is typed after [] takes the place of a newer note', async () => {
+  const id = await add('Send invoice')
+  open()
+  await screen.findByText('Send invoice')
+  await saveNote(id, 'Send invoice 313')
   await editNote('[[] Call Ana today')
+  expect(await screen.findByText('Send invoice 313')).toBeTruthy()
+  expect(await journal.tasks()).toEqual([])
+  await userEvent.click(screen.getByRole('button', { name: 'Use mine' }))
   expect(await section('To do').findByText('Call Ana')).toBeTruthy()
+  expect(screen.getByText('Now a task.')).toBeTruthy()
   expect(await journal.tasks()).toMatchObject([{ text: 'Call Ana', schedule: { date: today } }])
   expect(await logged()).toEqual([])
+})
+
+it('keeps what is typed about a note deleted meanwhile until it is cancelled', async () => {
+  const id = await add('Send invoice')
+  open()
+  await userEvent.click(await screen.findByRole('button', { name: 'Send invoice' }))
+  await userEvent.type(noteLine(), ' 313')
+  await journal.remove('note', id)
+  await comeBack()
+  await userEvent.type(noteLine(), '{Enter}')
+  expect(await screen.findByText(/^Not saved: this note was deleted/)).toBeTruthy()
+  expect(noteLine().value).toBe('Send invoice 313')
+  await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+  expect(await section('Done').findByText('Nothing logged on this day.')).toBeTruthy()
+  expect(await logged()).toEqual([])
+})
+
+/** Has the next change of a note fail once `fail` is called. */
+function failEdit() {
+  let fail = () => {}
+  vi.spyOn(journal, 'editNote').mockImplementationOnce(
+    () => new Promise((_, reject) => (fail = () => reject(new Error('disk full')))),
+  )
+  return () => act(async () => fail())
+}
+
+it('keeps a note open with what was typed when it cannot be saved', async () => {
+  await add('Send invoice')
+  open()
+  await screen.findByText('Send invoice')
+  const fail = failEdit()
+  await editNote('Send invoice 313')
+  // Leaving the line while it is being saved does not save it twice.
+  await userEvent.click(entryLine())
+  await fail()
+  expect(await screen.findByText('That did not work: disk full')).toBeTruthy()
+  expect(noteLine().value).toBe('Send invoice 313')
+  expect(journal.editNote).toHaveBeenCalledTimes(1)
+  await userEvent.type(noteLine(), '{Enter}')
+  expect(await screen.findByRole('button', { name: 'Send invoice 313' })).toBeTruthy()
+  expect(await logged()).toEqual(['Send invoice 313'])
+})
+
+it.each<[string, () => Promise<void>]>([
+  ['the day before', () => userEvent.click(screen.getByRole('button', { name: 'Previous day' }))],
+  ['a search', () => userEvent.type(screen.getByRole('searchbox', { name: 'Search' }), 'x')],
+])('goes back to a note that could not be saved on the way to %s', async (_, go) => {
+  await add('Send invoice')
+  open()
+  await userEvent.click(await screen.findByRole('button', { name: 'Send invoice' }))
+  await userEvent.type(noteLine(), ' 313')
+  const fail = failEdit()
+  await go()
+  expect(screen.queryByRole('textbox', { name: 'Edit Send invoice' })).toBeNull()
+  await fail()
+  expect(await screen.findByText('That did not work: disk full')).toBeTruthy()
+  expect(noteLine().value).toBe('Send invoice 313')
+  await userEvent.type(noteLine(), '{Enter}')
+  expect(await screen.findByRole('button', { name: 'Send invoice 313' })).toBeTruthy()
 })
 
 it.each<[string, (id: string) => Promise<unknown>]>([
@@ -1668,7 +1774,7 @@ it.each<[string, (id: string) => Promise<unknown>]>([
   [
     'made a task and changed',
     async (id) => {
-      await journal.makeTask(id, parseTask('Send invoice', new Date())!)
+      await journal.makeTask(id)
       await reschedule(id, 'in 3 days')
     },
   ],

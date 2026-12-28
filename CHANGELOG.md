@@ -8,6 +8,8 @@ What changed in each released version, newest first. Every `vX.Y.Z` section here
 - Editing a task saves only the fields you change. It could bring back an older line, description, date or repeat when the screen had not refreshed since they were saved.
 - If a field you changed was also changed in the meantime, nothing is saved until you choose: the editor shows what is stored, and keeps what you typed.
 - A task that is completed, deleted or moved to another day while you edit it no longer takes what you typed with it. The editor stays open and says what happened when you save.
+- Editing a note no longer replaces a newer version of it that the screen had not caught up with. The editor shows what is stored, keeps what you typed, and lets you choose.
+- A note that cannot be saved stays open with what you typed, also when you were on your way to another day or a search.
 
 ## 0.23.2 — 2026-12-28
 

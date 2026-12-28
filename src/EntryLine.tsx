@@ -244,29 +244,29 @@ export function EntryLine({
   )
 }
 
-/** A line in place of a note, starting from what the note says. */
+/** A line in place of a note. */
 export function EditLine({
   label,
-  value,
-  parse,
+  text,
+  entry,
+  saving,
   projects,
+  onType,
   onSave,
+  onBlur,
   onCancel,
 }: {
   label: string
-  value: string
-  parse: (text: string) => Entry | null
+  text: string
+  /** What the text says. */
+  entry: Entry | null
+  saving: boolean
   projects: string[]
-  onSave: (entry: Entry) => void
+  onType: (text: string) => void
+  onSave: () => void
+  onBlur: () => void
   onCancel: () => void
 }) {
-  const [text, setText] = useState(value)
-  const entry = parse(text)
-
-  function save() {
-    if (entry === null || text === value) onCancel()
-    else onSave(entry)
-  }
 
   return (
     <div className="flex-1">
@@ -275,15 +275,16 @@ export function EditLine({
         aria-label={label}
         className="w-full rounded border border-amber bg-page px-2 py-1 outline-none"
         value={text}
-        onChange={(event) => setText(event.target.value)}
-        onBlur={save}
+        readOnly={saving}
+        onChange={(event) => onType(event.target.value)}
+        onBlur={onBlur}
         onKeyDown={(event) => {
-          if (event.key === 'Enter') save()
+          if (event.key === 'Enter') onSave()
           if (event.key === 'Escape') {
             event.preventDefault()
             onCancel()
           }
-          completeProject(event, text, projects, setText)
+          if (!saving) completeProject(event, text, projects, onType)
         }}
       />
       <p className="px-2 pt-1 text-xs text-soft">
