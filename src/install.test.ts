@@ -57,6 +57,8 @@ const stub = (name: string, body = '') => {
   chmodSync(path.join(bin, name), 0o755)
 }
 
+/** Every identifier the app has had. */
+const ids = ['com.pipecodes.work-journal', 'com.rafaelpassos.work-journal']
 const identifier = (id: string) => `<key>CFBundleIdentifier</key><string>${id}</string>`
 /** What the app is built with, so a new one that install.sh does not know fails here. */
 const { identifier: current } = JSON.parse(
@@ -504,6 +506,132 @@ function contents(at: string): unknown {
 }
 const entry = (name: string) => contents(path.join(applications, name))
 
+const mark = '.work-journal.unopened'
+
+describe('the mark on a version that did not open', () => {
+  const at = (name: string) => path.join(applications, name)
+  const info = `${app}/Contents/Info.plist`
+  const sameFile = (one: string, other: string) => lstatSync(at(one)).ino === lstatSync(at(other)).ino
+
+  const foreign: [string, () => void][] = [
+    ['a file', () => writeFileSync(at(mark), 'my notes')],
+    ['an empty file', () => writeFileSync(at(mark), '')],
+    ['the Info.plist of another app', () => writeFileSync(at(mark), plist(undefined, identifier('com.example.other')))],
+    ['a folder', () => {
+      mkdirSync(at(mark))
+      writeFileSync(path.join(at(mark), 'notes.txt'), 'my notes')
+    }],
+    ['a link to a file', () => {
+      writeFileSync(path.join(root, 'notes.txt'), 'my notes')
+      symlinkSync(path.join(root, 'notes.txt'), at(mark))
+    }],
+    ['a link to a folder', () => {
+      mkdirSync(path.join(root, 'notes'))
+      symlinkSync(path.join(root, 'notes'), at(mark))
+    }],
+    ['a link that leads nowhere', () => symlinkSync(path.join(root, 'gone'), at(mark))],
+    ["a link to the installed app's Info.plist", () => symlinkSync(at(info), at(mark))],
+  ]
+
+  describe.each(foreign)('when %s has its name', (_, make) => {
+    let before: unknown
+    beforeEach(() => {
+      make()
+      before = [entry(mark), contents(path.join(root, 'notes.txt')), contents(path.join(root, 'notes'))]
+    })
+    afterEach(() =>
+      expect([entry(mark), contents(path.join(root, 'notes.txt')), contents(path.join(root, 'notes'))]).toEqual(before),
+    )
+
+    it('leaves it alone when a first installation opens', () => {
+      expect(install().status).toBe(0)
+      expect(versions()).toEqual({ [app]: 'new' })
+    })
+
+    it('leaves it alone when a first installation does not open', () => {
+      const { status, stderr } = install({ fail: opening })
+      expect(status).toBe(1)
+      expect(stderr).toContain('but it did not open')
+      expect(versions()).toEqual({ [app]: 'new' })
+    })
+
+    it('stops an update with the app still open, and says what is in the way', () => {
+      alreadyInstalled()
+
+      const { status, stderr, commands } = install()
+
+      expect(status).toBe(1)
+      expect(stderr).toContain(`what is at ${applications}/${mark} was not put there by this installer`)
+      for (const command of ['osascript', 'mv', 'ln', 'open']) expect(commands).not.toContain(command)
+      expect(versions()).toEqual({ [app]: 'old' })
+    })
+
+    it('puts back a version that was kept, and installs nothing over it', () => {
+      writeBundle(applications, 'old', { name: previous })
+
+      const { status, stderr, commands } = install()
+
+      expect(status).toBe(1)
+      expect(stderr).toContain(`what is at ${applications}/${mark} was not put there by this installer`)
+      expect(stderr).toContain(`is back at ${applications}/${app}`)
+      expect(commands).not.toContain('open')
+      expect(versions()).toEqual({ [app]: 'old' })
+    })
+  })
+
+  it('updates once what was in the way is moved', () => {
+    alreadyInstalled()
+    writeFileSync(at(mark), 'my notes')
+    expect(install().status).toBe(1)
+
+    renameSync(at(mark), path.join(root, 'moved'))
+    expect(install().status).toBe(0)
+    expect(installed()).toEqual([app])
+    expect(version()).toBe('new')
+  })
+
+  it.each([
+    ['opens', {}],
+    ['does not open', { fail: opening }],
+  ])('leaves alone a file that appears there while the app quits, when the new one %s', (_, run) => {
+    alreadyInstalled()
+    install({ ...run, quitting: `echo 'my notes' > "$ROOT/apps/${mark}"` })
+    expect(version()).toBe('new')
+    expect(entry(mark)).toBe('my notes\n')
+  })
+
+  // The marked version is gone, so nothing else has the mark's file any more.
+  describe('that was replaced since, from inside the app', () => {
+    beforeEach(() => {
+      alreadyInstalled()
+      install({ fail: opening })
+      expect(sameFile(mark, info)).toBe(true)
+      rmSync(at(app), { recursive: true })
+      writeBundle(applications, 'updated')
+      publish({}, 'newer')
+    })
+
+    it('is removed when the next one opens', () => {
+      expect(install().status).toBe(0)
+      expect(installed()).toEqual([app])
+    })
+
+    it('goes to the next one when that does not open', () => {
+      expect(install({ fail: opening }).status).toBe(1)
+      expect(sameFile(mark, info)).toBe(true)
+
+      expect(install({ fail: intoPlace }).status).toBe(1)
+      expect(versions()).toEqual({ [app]: 'updated', [previous]: 'old', [unopened]: 'newer' })
+    })
+
+    it('does not stop a first installation after everything was deleted', () => {
+      for (const name of [app, previous]) rmSync(at(name), { recursive: true })
+      expect(install().status).toBe(0)
+      expect(installed()).toEqual([app])
+    })
+  })
+})
+
 describe('what is not a version the installer kept', () => {
   const newestPrevious = `${newerPrevious}.newer`
   const at = (name: string) => path.join(applications, name)
@@ -532,6 +660,22 @@ describe('what is not a version the installer kept', () => {
   ]
   const names = [unopened, previous, newerPrevious]
 
+  const executable = '<key>CFBundleExecutable</key><string>app</string>'
+  /** Copies of the app that cannot run. The installer cannot know what is left in them. */
+  const incomplete: [string, (name: string, id?: string) => void][] = [
+    ['a copy of the app without its executable', (name, id = current) =>
+      writeBundle(applications, 'mine', { name, info: plist(executable, identifier(id)), executable: null })],
+    ['a copy of the app whose executable cannot be run', (name, id = current) =>
+      writeBundle(applications, 'mine', { name, info: plist(executable, identifier(id)), executable: 0o644 })],
+    ['a copy of the app that names no executable', (name, id = current) =>
+      writeBundle(applications, 'mine', { name, info: plist('', identifier(id)) })],
+    ['a copy of the app with a folder for an executable', (name, id = current) => {
+      writeBundle(applications, 'mine', { name, info: plist(executable, identifier(id)), executable: null })
+      mkdirSync(path.join(at(name), 'Contents/MacOS/app'))
+    }],
+  ]
+  const notKept = [...foreign, ...incomplete]
+
   /** Puts entries there. Returns a check that they are all still as they were. */
   function put(names: string[], make: (name: string) => void) {
     for (const name of names) make(name)
@@ -546,7 +690,7 @@ describe('what is not a version the installer kept', () => {
     ['a copy of the app named .previous.newer-copy', [`${previous}.newer-copy`], copy],
     ['a copy of the app named .previous.newer.old', [`${newerPrevious}.old`], copy],
     ['a copy of the app named .unopened.newer', [`${unopened}.newer`], copy],
-    ...foreign.map(([what, make]): [string, string[], typeof make] => [`${what} under every name it uses`, names, make]),
+    ...notKept.map(([what, make]): [string, string[], (name: string) => void] => [`${what} under every name it uses`, names, make]),
   ])('leaves alone %s', (_, names, make) => {
     let untouched: () => void
     beforeEach(() => {
@@ -578,7 +722,7 @@ describe('what is not a version the installer kept', () => {
     })
   })
 
-  it.each(foreign)('keeps the installed app clear of %s under those names when the new one does not open', (_, make) => {
+  it.each(notKept)('keeps the installed app clear of %s under those names when the new one does not open', (_, make) => {
     const untouched = put(names, make)
     alreadyInstalled()
 
@@ -623,7 +767,7 @@ describe('what is not a version the installer kept', () => {
     expect(Object.keys(entry(name) as object)).toEqual(['Contents'])
   })
 
-  it.each(foreign)('stops, with the app still open, when %s is where one that did not open goes', (_, make) => {
+  it.each(notKept)('stops, with the app still open, when %s is where one that did not open goes', (_, make) => {
     alreadyInstalled()
     install({ fail: opening })
     const untouched = put([unopened], make)
@@ -632,7 +776,7 @@ describe('what is not a version the installer kept', () => {
     const { status, stderr, commands } = install()
 
     expect(status).toBe(1)
-    expect(stderr).toContain(`what is at ${applications}/${unopened} was not put there`)
+    expect(stderr).toContain(`what is at ${applications}/${unopened} is not a whole copy`)
     for (const command of ['osascript', 'mv', 'open']) expect(commands).not.toContain(command)
     expect([version(), version(previous)]).toEqual(['new', 'old'])
     untouched()
@@ -707,7 +851,97 @@ describe('what is not a version the installer kept', () => {
     })
   })
 
-  it.each(['com.pipecodes.work-journal', 'com.rafaelpassos.work-journal'])('knows every version kept as %s', (id) => {
+  describe.each(ids)('beside a version kept as %s that works', (id) => {
+    it.each(incomplete)('passes over %s that was kept after it', (_, make) => {
+      const damaged = [newerPrevious, newestPrevious]
+      const untouched = put(damaged, (name) => make(name, id))
+      copy(previous, 'old', id)
+
+      const { status, stderr } = install({ fail: /^curl/ })
+      expect(status).toBe(1)
+      expect(stderr).toContain(`is back at ${applications}/${app}`)
+      expect(stderr).not.toContain(previous)
+      expect(version()).toBe('old')
+      expect(installed().sort()).toEqual([app, ...damaged])
+      untouched()
+
+      renameSync(at(app), at(previous))
+      expect(install().status).toBe(0)
+      expect(version()).toBe('new')
+      expect(installed().sort()).toEqual([app, ...damaged])
+      untouched()
+    })
+  })
+
+  describe.each(incomplete)('when the installed app is %s', (_, make) => {
+    let damaged: unknown
+    beforeEach(() => {
+      make(app)
+      damaged = entry(app)
+    })
+
+    it('replaces it, and keeps what was there without calling it a version', () => {
+      const { status, stderr } = install()
+
+      expect(status).toBe(0)
+      expect(version()).toBe('new')
+      expect(installed()).toEqual([app, previous])
+      expect(entry(previous)).toEqual(damaged)
+      expect(stderr).toContain(`cannot run, so it is moved to ${applications}/${previous}`)
+      expect(stderr).not.toContain('A version of Work Journal')
+    })
+
+    it('leaves it alone when the download fails', () => {
+      expect(install({ fail: /^curl/ }).status).toBe(1)
+      expect(installed()).toEqual([app])
+      expect(entry(app)).toEqual(damaged)
+    })
+
+    it('does not put it back as if it worked when the new one cannot take its place', () => {
+      const { status, stderr } = install({ fail: intoPlace })
+
+      expect(status).toBe(1)
+      expect(stderr).toContain(`cannot run, so it is moved to ${applications}/${previous}`)
+      expect(stderr).not.toContain('The version you had')
+      expect(installed()).toEqual([previous])
+      expect(entry(previous)).toEqual(damaged)
+
+      expect(install().status).toBe(0)
+      expect(version()).toBe('new')
+      expect(entry(previous)).toEqual(damaged)
+    })
+
+    it('goes back to an older one that works when the new one cannot take its place', () => {
+      copy(previous, 'old')
+
+      expect(install({ fail: intoPlace }).stderr).toContain(`is back at ${applications}/${app}`)
+      expect(version()).toBe('old')
+      expect(installed()).toEqual([app, newerPrevious])
+      expect(entry(newerPrevious)).toEqual(damaged)
+    })
+  })
+
+  it('still updates after a version that did not open was damaged', () => {
+    alreadyInstalled()
+    install({ fail: opening })
+    rmSync(path.join(at(app), 'Contents/MacOS/app'))
+    const damaged = entry(app)
+    publish({}, 'newer')
+
+    expect(install({ fail: opening }).status).toBe(1)
+    expect([version(), version(previous), entry(newerPrevious)]).toEqual(['newer', 'old', damaged])
+
+    publish({}, 'newest')
+    expect(install({ fail: intoPlace }).status).toBe(1)
+    expect([version(), version(unopened), entry(newerPrevious)]).toEqual(['old', 'newer', damaged])
+
+    expect(install().status).toBe(0)
+    expect(version()).toBe('newest')
+    expect(installed()).toEqual([app, newerPrevious])
+    expect(entry(newerPrevious)).toEqual(damaged)
+  })
+
+  it.each(ids)('knows every version kept as %s', (id) => {
     for (const name of [unopened, previous, newerPrevious, newestPrevious]) {
       copy(name, name, id)
       expect(install({ fail: /^curl/ }).stderr).toContain(`is back at ${applications}/${app}`)

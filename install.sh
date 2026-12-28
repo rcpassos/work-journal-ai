@@ -37,24 +37,42 @@ move() {
   ! exists "$2" && mv "$1" "$2"
 }
 
-# Whether this is a copy of the app itself. Only these are ever moved or deleted.
-is_work_journal() {
-  [ -d "$1" ] && [ ! -L "$1" ] || return 1
-  found=$(plutil -extract CFBundleIdentifier raw -o - "$1/Contents/Info.plist" 2>/dev/null) || return 1
+# Whether this file is the Info.plist of the app.
+is_info() {
+  found=$(plutil -extract CFBundleIdentifier raw -o - "$1" 2>/dev/null) || return 1
   for id in $ids; do
     [ "$found" != "$id" ] || return 0
   done
   return 1
 }
 
-# Whether this is a version the installer kept: a copy of the app, under one of
-# the names above. The glob that finds them also finds .previous.newer-notes.txt.
+# Whether this is a copy of the app itself, though maybe a damaged one.
+is_work_journal() {
+  [ -d "$1" ] && [ ! -L "$1" ] && is_info "$1/Contents/Info.plist"
+}
+
+# Whether this is a copy of the app that can run. Only these are ever installed,
+# put back, called a version or deleted.
+is_usable() {
+  is_work_journal "$1" || return 1
+  executable=$(plutil -extract CFBundleExecutable raw -o - "$1/Contents/Info.plist" 2>/dev/null) || return 1
+  [ -f "$1/Contents/MacOS/$executable" ] && [ -x "$1/Contents/MacOS/$executable" ]
+}
+
+# Whether the mark is free to write or remove: nothing has its name, or a mark
+# does. An old one still reads as the app's Info.plist when its version is gone.
+is_mark_free() {
+  ! exists "$mark" || { [ -f "$mark" ] && [ ! -L "$mark" ] && is_info "$mark"; }
+}
+
+# Whether this is a version the installer kept: a usable copy, under one of the
+# names above. The glob that finds them also finds .previous.newer-notes.txt.
 is_kept() {
   if [ "$1" != "$unopened" ]; then
     suffix="${1#"$previous"}"
     [ -z "${suffix//.newer/}" ] || return 1
   fi
-  is_work_journal "$1"
+  is_usable "$1"
 }
 
 # Sets kept to the version to go back to, or to nothing: the newest one that was
@@ -104,28 +122,32 @@ main() {
     fail "the download could not be extracted. Try again."
 
   new="$staging/Work Journal.app"
-  is_work_journal "$new" &&
-    executable=$(plutil -extract CFBundleExecutable raw -o - "$new/Contents/Info.plist") &&
-    [ -f "$new/Contents/MacOS/$executable" ] && [ -x "$new/Contents/MacOS/$executable" ] ||
-    fail "the download is not a complete app. Try again later."
+  is_usable "$new" || fail "the download is not a complete app. Try again later."
+
+  find_kept
+  # With a version to go back to, the next run has to know whether this one opened.
+  if exists "$app" || [ -n "$kept" ]; then
+    is_mark_free ||
+      fail "what is at $mark was not put there by this installer, which needs that name. Move it somewhere else and run this again."
+  fi
 
   # Where the installed version goes, settled before anything is touched.
   aside=""
   if exists "$app"; then
     is_work_journal "$app" ||
       fail "what is at $app is not a whole copy of Work Journal, so it was left alone. Move it somewhere else and run this again."
-    find_kept
     case "$kept" in
       "$previous"*)
         aside="$kept.newer"
-        [ ! "$mark" -ef "$app/Contents/Info.plist" ] || aside="$unopened"
+        # Not a damaged one, which the next run would have to stop for.
+        [ ! "$mark" -ef "$app/Contents/Info.plist" ] || ! is_usable "$app" || aside="$unopened"
         ;;
       *) aside="$previous" ;;
     esac
     # Something else may have that name. The next one along is still the newest.
     while exists "$aside" && ! is_kept "$aside"; do
       [ "$aside" != "$unopened" ] ||
-        fail "what is at $unopened was not put there by this installer. Move it somewhere else and run this again."
+        fail "what is at $unopened is not a whole copy of Work Journal, so it was left alone. Move it somewhere else and run this again."
       aside="$aside.newer"
     done
   fi
@@ -139,16 +161,18 @@ main() {
     if [ "$aside" = "$unopened" ] && is_kept "$unopened"; then
       mv "$unopened" "$staging/replaced" || fail "could not move $unopened out of the way."
     fi
+    is_usable "$app" ||
+      echo "What is at $app cannot run, so it is moved to $aside and kept there." >&2
     move "$app" "$aside" || fail "could not move $app out of the way."
   fi
   move "$new" "$app" || fail "could not move the new version to $app."
 
   if ! open "$app"; then
-    ln -f "$app/Contents/Info.plist" "$mark" || true
+    ! is_mark_free || ln -f "$app/Contents/Info.plist" "$mark" || true
     echo "Work Journal was installed at $app, but it did not open." >&2
     exit 1
   fi
-  rm -f "$mark" || true
+  ! is_mark_free || rm -f "$mark" || true
   # Deleted with the staging folder, so that what is kept is always whole. The
   # newest goes first, so that an interruption never leaves a gap below it.
   while find_kept && [ -n "$kept" ]; do

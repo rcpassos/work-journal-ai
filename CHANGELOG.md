@@ -8,6 +8,9 @@ What changed in each released version, newest first. Every `vX.Y.Z` section here
 - What you type about a task after pressing Save, while it is still being saved, is no longer lost: the editor stays open with it, and the next Save stores it.
 - A task being edited when the day turns moves to To do with what you typed, and with the choice between that and what is stored when there is one. It used to close.
 - A task being edited under Later stays on screen when Later is closed.
+- When installing fails, the install command only puts back a copy of Work Journal that can run. It passes over a damaged one, and neither deletes it nor calls it the version you had.
+- Running the install command still repairs a damaged Work Journal. What was there is kept beside it, and the installer says where.
+- A file, folder or link of yours named .work-journal.unopened, the name of a hidden mark the installer keeps, is no longer replaced or deleted. When it is in the way, the installer says so and leaves the installed app alone.
 
 ## 0.23.4 — 2026-12-28
 
