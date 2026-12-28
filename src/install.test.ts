@@ -2,10 +2,13 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import {
   chmodSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
+  readlinkSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -54,8 +57,14 @@ const stub = (name: string, body = '') => {
   chmodSync(path.join(bin, name), 0o755)
 }
 
-const plist = (executable = '<key>CFBundleExecutable</key><string>app</string>') =>
-  `<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict>\n${executable}\n</dict></plist>\n`
+const identifier = (id: string) => `<key>CFBundleIdentifier</key><string>${id}</string>`
+/** What the app is built with, so a new one that install.sh does not know fails here. */
+const { identifier: current } = JSON.parse(
+  readFileSync(path.resolve(import.meta.dirname, '../src-tauri/tauri.conf.json'), 'utf8'),
+) as { identifier: string }
+
+const plist = (executable = '<key>CFBundleExecutable</key><string>app</string>', id = identifier(current)) =>
+  `<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict>\n${executable}\n${id}\n</dict></plist>\n`
 
 type Bundle = { name?: string; info?: string | null; executable?: number | null }
 
@@ -86,10 +95,10 @@ const discard = /^mv .*\.previous(\.newer)* .*\/\.work-journal/
 const opening = /^open/
 const either = (...calls: RegExp[]) => new RegExp(calls.map((call) => call.source).join('|'))
 
-type Run = { fail?: RegExp; signal?: string; after?: RegExp; script?: string }
+type Run = { fail?: RegExp; signal?: string; after?: RegExp; quitting?: string; script?: string }
 
-/** `signal` arrives once the call matching `after` is done. */
-function install({ fail = /^$/, signal = '', after = aside, script = installer() }: Run = {}) {
+/** `signal` arrives once the call matching `after` is done. `quitting` runs while the app is asked to quit. */
+function install({ fail = /^$/, signal = '', after = aside, quitting = '', script = installer() }: Run = {}) {
   writeFileSync(log, '')
   const { status, stderr } = spawnSync('/bin/bash', [], {
     input: script,
@@ -102,6 +111,7 @@ function install({ fail = /^$/, signal = '', after = aside, script = installer()
       FAIL: fail.source,
       SIGNAL: signal,
       AFTER: after.source,
+      QUITTING: quitting,
       ROOT: root,
     },
   })
@@ -126,7 +136,7 @@ beforeAll(() => {
   for (const tool of ['/bin/rm', '/usr/bin/mktemp', '/usr/bin/gzip']) {
     symlinkSync(tool, path.join(bin, path.basename(tool)))
   }
-  stub('osascript')
+  stub('osascript', 'eval "$QUITTING"')
   stub('open')
   stub('tar', '/usr/bin/tar "$@"')
   stub('mv', '/bin/mv "$@"')
@@ -145,7 +155,7 @@ beforeAll(() => {
   else {
     stub(
       'plutil',
-      `case $2 in CFBundleExecutable) value='.*<key>CFBundleExecutable</key><string>(.*)</string>.*' ;; *) value='.*"url":"([^"]*)".*' ;; esac
+      `case $2 in CFBundle*) value=".*<key>$2</key><string>(.*)</string>.*" ;; *) value='.*"url":"([^"]*)".*' ;; esac
        found=$(/usr/bin/sed -nE "s#$value#\\1#p" "\${!#}") && [ -n "$found" ] && echo "$found"`,
     )
   }
@@ -215,6 +225,7 @@ describe('a release that cannot be used', () => {
     ['the app does not download', () => ({ fail: /^curl .*app\.tar\.gz/ }), 'could not download'],
     ['extracting fails', () => ({ fail: /^tar/ }), 'could not be extracted'],
     ['the archive is damaged', () => writeFileSync(path.join(root, 'app.tar.gz'), 'junk'), 'could not be extracted'],
+    ['the archive holds another app', () => publish({ info: plist(undefined, identifier('com.example.other')) }), 'not a complete app'],
     ['the archive holds no app', () => publish({ name: 'Other.app' }), 'not a complete app'],
     ['the app has no Info.plist', () => publish({ info: null }), 'not a complete app'],
     ['the Info.plist names no executable', () => publish({ info: plist('') }), 'not a complete app'],
@@ -481,4 +492,231 @@ it('puts back a first installation that did not open, when nothing older is kept
 
   expect(install({ fail: intoPlace }).status).toBe(1)
   expect(versions()).toEqual({ [app]: 'new' })
+})
+
+/** Everything at a path, without following links, or nothing. */
+function contents(at: string): unknown {
+  const stat = lstatSync(at, { throwIfNoEntry: false })
+  if (!stat) return undefined
+  if (stat.isSymbolicLink()) return `-> ${readlinkSync(at)}`
+  if (!stat.isDirectory()) return readFileSync(at, 'utf8')
+  return Object.fromEntries(readdirSync(at).map((name) => [name, contents(path.join(at, name))]))
+}
+const entry = (name: string) => contents(path.join(applications, name))
+
+describe('what is not a version the installer kept', () => {
+  const newestPrevious = `${newerPrevious}.newer`
+  const at = (name: string) => path.join(applications, name)
+
+  const file = (name: string) => writeFileSync(at(name), 'my notes')
+  const folder = (name: string) => {
+    mkdirSync(at(name))
+    writeFileSync(path.join(at(name), 'notes.txt'), 'my notes')
+  }
+  const copy = (name: string, version = 'mine', id = current) =>
+    writeBundle(applications, version, { name, info: plist(undefined, identifier(id)) })
+  const link = (name: string) => {
+    if (!existsSync(path.join(root, app))) writeBundle(root, 'elsewhere')
+    symlinkSync(path.join(root, app), at(name))
+  }
+
+  /** What may be under a name the installer uses, without being a copy of the app. */
+  const foreign: [string, (name: string) => void][] = [
+    ['a file', file],
+    ['a folder', folder],
+    ['another app', (name) => copy(name, 'mine', 'com.example.other')],
+    ['an app without an identifier', (name) => writeBundle(applications, 'mine', { name, info: plist(undefined, '') })],
+    ['an app without an Info.plist', (name) => writeBundle(applications, 'mine', { name, info: null })],
+    ['a link to a copy of the app', link],
+    ['a link that leads nowhere', (name) => symlinkSync(path.join(root, 'gone'), at(name))],
+  ]
+  const names = [unopened, previous, newerPrevious]
+
+  /** Puts entries there. Returns a check that they are all still as they were. */
+  function put(names: string[], make: (name: string) => void) {
+    for (const name of names) make(name)
+    const before = names.map(entry)
+    return () => expect(names.map(entry)).toEqual(before)
+  }
+
+  describe.each<[string, string[], (name: string) => void]>([
+    ['a file named .previous.newer-notes.txt', [`${previous}.newer-notes.txt`], file],
+    ['a folder named .previous.newerish', [`${previous}.newerish`], folder],
+    ['a link named .previous.newer.txt', [`${previous}.newer.txt`], link],
+    ['a copy of the app named .previous.newer-copy', [`${previous}.newer-copy`], copy],
+    ['a copy of the app named .previous.newer.old', [`${newerPrevious}.old`], copy],
+    ['a copy of the app named .unopened.newer', [`${unopened}.newer`], copy],
+    ...foreign.map(([what, make]): [string, string[], typeof make] => [`${what} under every name it uses`, names, make]),
+  ])('leaves alone %s', (_, names, make) => {
+    let untouched: () => void
+    beforeEach(() => {
+      untouched = put(names, make)
+    })
+    afterEach(() => untouched())
+
+    it('when there is no app and the download fails, without calling it a version', () => {
+      const { status, stderr } = install({ fail: /^curl/ })
+      expect(status).toBe(1)
+      expect(entry(app)).toBeUndefined()
+      expect(stderr).not.toContain(applications)
+    })
+
+    it('when an update goes well', () => {
+      alreadyInstalled()
+      expect(install().status).toBe(0)
+      expect(version()).toBe('new')
+      expect(installed().sort()).toEqual([app, ...names].sort())
+    })
+
+    it('when an update fails and the installed app is put back', () => {
+      alreadyInstalled()
+      const { status, stderr } = install({ fail: intoPlace })
+      expect(status).toBe(1)
+      expect(stderr).toContain(`is back at ${applications}/${app}`)
+      expect(version()).toBe('old')
+      expect(installed().sort()).toEqual([app, ...names].sort())
+    })
+  })
+
+  it.each(foreign)('keeps the installed app clear of %s under those names when the new one does not open', (_, make) => {
+    const untouched = put(names, make)
+    alreadyInstalled()
+
+    const { status, stderr } = install({ fail: opening })
+
+    expect(status).toBe(1)
+    expect(version()).toBe('new')
+    expect(version(newestPrevious)).toBe('old')
+    expect(stderr.match(/still at .*/g)).toEqual([`still at ${applications}/${newestPrevious}.`])
+    untouched()
+  })
+
+  it.each(foreign)('installs nothing over or into %s where the app goes', (_, make) => {
+    const untouched = put([app], make)
+    copy(previous, 'old')
+
+    for (const run of [{}, { fail: /^curl/ }]) {
+      const { status, stderr, commands } = install(run)
+      expect(status).toBe(1)
+      expect(stderr).not.toContain('is back')
+      expect(stderr).toContain(`${applications}/${previous}`)
+      for (const command of ['osascript', 'mv', 'open']) expect(commands).not.toContain(command)
+      untouched()
+      expect(version(previous)).toBe('old')
+    }
+    expect(install().stderr).toContain(`what is at ${applications}/${app} is not a whole copy`)
+  })
+
+  it.each([
+    ['another app', 'com.example.other', 'where the app goes', app, { [app]: 'mine', [previous]: 'old' }],
+    ['another app', 'com.example.other', 'where the installed one is moved', previous, { [app]: 'old', [previous]: 'mine' }],
+    ['a copy of the app', current, 'where the installed one is moved', previous, { [app]: 'old', [previous]: 'mine' }],
+  ])('neither moves into nor replaces %s (%s) that appears %s while the app quits', (_, id, _where, name, left) => {
+    if (name !== app) alreadyInstalled()
+    else copy(previous, 'old')
+    copy('other', 'mine', id)
+
+    const { status } = install({ quitting: `[ ! -e "$ROOT/apps/other" ] || /bin/mv "$ROOT/apps/other" "$ROOT/apps/${name}"` })
+
+    expect(status).toBe(1)
+    expect(versions()).toEqual(left)
+    expect(Object.keys(entry(name) as object)).toEqual(['Contents'])
+  })
+
+  it.each(foreign)('stops, with the app still open, when %s is where one that did not open goes', (_, make) => {
+    alreadyInstalled()
+    install({ fail: opening })
+    const untouched = put([unopened], make)
+    publish({}, 'newer')
+
+    const { status, stderr, commands } = install()
+
+    expect(status).toBe(1)
+    expect(stderr).toContain(`what is at ${applications}/${unopened} was not put there`)
+    for (const command of ['osascript', 'mv', 'open']) expect(commands).not.toContain(command)
+    expect([version(), version(previous)]).toEqual(['new', 'old'])
+    untouched()
+
+    // As it was told to.
+    renameSync(at(unopened), path.join(root, 'moved'))
+    expect(install().status).toBe(0)
+    expect(installed()).toEqual([app])
+    expect(version()).toBe('newer')
+  })
+
+  describe('beside versions it did keep', () => {
+    const others = [previous, `${previous}.newer-notes.txt`, `${newestPrevious}.newer`]
+    let untouched: () => void
+
+    beforeEach(() => {
+      untouched = put(others, folder)
+      alreadyInstalled()
+    })
+    afterEach(() => untouched())
+
+    /** The installer's own, without the entries it should not touch. */
+    const kept = () =>
+      Object.fromEntries(
+        installed()
+          .filter((name) => !name.startsWith('.work-journal') && !others.includes(name))
+          .map((name) => [name, version(name)]),
+      )
+
+    it('still goes back to the last one that worked when installing fails twice', () => {
+      install({ fail: discard })
+      expect(kept()).toEqual({ [app]: 'new', [newerPrevious]: 'old' })
+
+      publish({}, 'newer')
+      const { stderr } = install({ fail: either(intoPlace, back) })
+      expect(kept()).toEqual({ [newerPrevious]: 'old', [newestPrevious]: 'new' })
+      expect(stderr).toContain(`mv "${applications}/${newestPrevious}" "${applications}/${app}"`)
+      follow(stderr)
+      expect(kept()).toEqual({ [app]: 'new', [newerPrevious]: 'old' })
+
+      // The name after the last one is taken, so the one after that is used.
+      expect(install({ fail: opening }).status).toBe(1)
+      expect(install({ fail: intoPlace }).status).toBe(1)
+      expect(kept()).toEqual({ [app]: 'new', [newerPrevious]: 'old', [unopened]: 'newer' })
+
+      expect(install().status).toBe(0)
+      expect(kept()).toEqual({ [app]: 'newer' })
+    })
+
+    it('still goes back past one that did not open', () => {
+      install({ fail: opening })
+      expect(kept()).toEqual({ [app]: 'new', [newerPrevious]: 'old' })
+
+      publish({}, 'newer')
+      expect(install({ fail: intoPlace }).status).toBe(1)
+      expect(kept()).toEqual({ [app]: 'old', [unopened]: 'new' })
+    })
+
+    it('goes on past a taken name after the last one it kept', () => {
+      copy(newerPrevious, 'older')
+      copy(newestPrevious, 'newest kept')
+
+      install({ fail: opening })
+      expect(kept()).toEqual({
+        [app]: 'new',
+        [newerPrevious]: 'older',
+        [newestPrevious]: 'newest kept',
+        [`${newestPrevious}.newer.newer`]: 'old',
+      })
+      expect(install({ fail: intoPlace }).status).toBe(1)
+      expect(version()).toBe('old')
+    })
+  })
+
+  it.each(['com.pipecodes.work-journal', 'com.rafaelpassos.work-journal'])('knows every version kept as %s', (id) => {
+    for (const name of [unopened, previous, newerPrevious, newestPrevious]) {
+      copy(name, name, id)
+      expect(install({ fail: /^curl/ }).stderr).toContain(`is back at ${applications}/${app}`)
+      expect(version()).toBe(name)
+      renameSync(at(app), at(name))
+    }
+    copy(app, 'old', id)
+
+    expect(install().status).toBe(0)
+    expect(versions()).toEqual({ [app]: 'new' })
+  })
 })
