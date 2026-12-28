@@ -48,8 +48,9 @@ Tests cannot reach macOS itself. After changing `src-tauri`, try these in a real
 
 ## Releasing
 
-1. Set the version in `src-tauri/tauri.conf.json`.
+1. Set the version in `package.json`. The app reads it from there, so a release does not wait for the Rust checks.
 2. Rename `## Unreleased` in [CHANGELOG.md](CHANGELOG.md) to it, with the date. These become the release notes.
-3. Commit, then `git tag v1.2.3 && git push origin v1.2.3`.
+3. Open a pull request with both and squash-merge it: `main` takes nothing else.
+4. Tag the merged commit: `git fetch && git tag v1.2.3 origin/main && git push origin v1.2.3`.
 
 GitHub builds and publishes it. Updates are signed with the key in the `TAURI_SIGNING_PRIVATE_KEY` secret. Lose that key and installed copies can no longer update themselves, only be reinstalled.

@@ -79,6 +79,10 @@ export type Journal = ReturnType<typeof createJournal>
 /**
  * The journal, in the database earlier versions wrote. The schema is unchanged,
  * so either version opens the same file.
+ *
+ * No change saves over a newer value: the row on screen may be older, so one
+ * that writes back what it was shown reads the stored row first. When one breaks
+ * this, check them all.
  */
 export function createJournal(database: Database, now: () => Date = () => new Date()) {
   // One change at a time: each reads before it writes, and a double click must
