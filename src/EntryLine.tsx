@@ -22,10 +22,22 @@ async function painted() {
   }
 }
 
-interface Line {
+interface Draft {
   text: string
-  /** Unsaved texts that gave up the line to another, the latest last. */
-  waiting: string[]
+  /** When it was said, for a spoken text that could not be saved. */
+  spokenAt: Date | null
+}
+
+const EMPTY: Draft = { text: '', spokenAt: null }
+
+/** Saving a spoken text again reads it as it was first read: by its own rules, on its own day. */
+const read = ({ text, spokenAt }: Draft) =>
+  parseEntry(text, spokenAt ?? new Date(), { spoken: spokenAt !== null })
+
+interface Line {
+  draft: Draft
+  /** Unsaved texts that gave up the line to another, or never had it, the latest last. */
+  waiting: Draft[]
   /** A cancelled session is over, but Dictation may still write its last words. */
   speech: 'off' | 'listening' | 'ending' | 'cancelled'
 }
@@ -34,14 +46,16 @@ const isListening = ({ speech }: Line) => speech === 'listening' || speech === '
 
 /** Puts the latest waiting text back, unless the line is in use. */
 function bringBack(line: Line): Line {
-  const text = line.waiting.at(-1)
-  if (text === undefined || line.text !== '' || isListening(line)) return line
-  return { ...line, text, waiting: line.waiting.slice(0, -1) }
+  const draft = line.waiting.at(-1)
+  if (draft === undefined || line.draft.text !== '' || isListening(line)) return line
+  return { ...line, draft, waiting: line.waiting.slice(0, -1) }
 }
 
 export interface EntryLineHandle {
   focus(): void
   listen(): void
+  /** Saves what was heard elsewhere, and keeps it here if that fails. */
+  add(heard: string): void
 }
 
 /** The one place anything is added: typed, or spoken. */
@@ -55,12 +69,13 @@ export function EntryLine({
   ref: Ref<EntryLineHandle>
   projects: string[]
   /** Answers whether it was saved. */
-  onAdd: (entry: Entry, spoken: boolean) => Promise<boolean>
+  onAdd: (entry: Entry, spokenAt: Date | null) => Promise<boolean>
   startDictation: () => Promise<boolean>
   stopDictation: () => Promise<void>
 }) {
-  const [line, setLine] = useState<Line>({ text: '', waiting: [], speech: 'off' })
-  const { text, waiting, speech } = line
+  const [line, setLine] = useState<Line>({ draft: EMPTY, waiting: [], speech: 'off' })
+  const { draft, waiting, speech } = line
+  const { text } = draft
   const listening = isListening(line)
   const [hint, setHint] = useState('')
   const input = useRef<HTMLInputElement>(null)
@@ -68,22 +83,29 @@ export function EntryLine({
   const session = useRef(0)
   /** Whether a key is down that can change the text. Dictation presses none. */
   const typing = useRef(false)
-  const entry = parseEntry(text, new Date(), { spoken: listening })
+  const entry = read(listening ? { text, spokenAt: new Date() } : draft)
 
   function setText(text: string) {
     setHint('')
-    setLine((line) => ({ ...line, text }))
+    // Emptied, it is no longer what was said.
+    setLine((line) => ({ ...line, draft: text === '' ? EMPTY : { ...line.draft, text } }))
+  }
+
+  /** Saves a text that is not in the line, which gets it when that fails. */
+  async function save(draft: Draft) {
+    const entry = read(draft)
+    const saved = entry === null || (await onAdd(entry, draft.spokenAt))
+    setLine((line) => bringBack(saved ? line : { ...line, waiting: [...line.waiting, draft] }))
   }
 
   async function finish(spoken: boolean) {
     // Read from the field: Dictation may have changed it since the last render.
-    const said = input.current?.value ?? ''
-    const entry = parseEntry(said, new Date(), { spoken })
-    if (entry === null && !spoken) return
+    const text = input.current?.value ?? ''
+    const said = { text, spokenAt: spoken ? new Date() : draft.spokenAt }
+    if (!spoken && read(said) === null) return
     setHint('')
-    setLine((line) => ({ ...line, text: '', speech: spoken ? 'off' : line.speech }))
-    const saved = entry === null || (await onAdd(entry, spoken))
-    setLine((line) => bringBack(saved ? line : { ...line, waiting: [...line.waiting, said] }))
+    setLine((line) => ({ ...line, draft: EMPTY, speech: spoken ? 'off' : line.speech }))
+    await save(said)
   }
 
   /** Starts listening, or finishes when it already is. */
@@ -93,9 +115,9 @@ export function EntryLine({
     if (speech === 'cancelled') return
     const started = ++session.current
     setHint('')
-    setLine(({ text, waiting }) => ({
-      text: '',
-      waiting: text === '' ? waiting : [...waiting, text],
+    setLine(({ draft, waiting }) => ({
+      draft: EMPTY,
+      waiting: draft.text === '' ? waiting : [...waiting, draft],
       speech: 'listening',
     }))
     input.current?.focus()
@@ -114,12 +136,14 @@ export function EntryLine({
   // then it holds on to its words, and puts them back.
   function stopListening(speech: 'ending' | 'cancelled') {
     session.current++
-    setLine((line) => (speech === 'ending' ? { ...line, speech } : bringBack({ ...line, text: '', speech })))
+    setLine((line) => (speech === 'ending' ? { ...line, speech } : bringBack({ ...line, draft: EMPTY, speech })))
     stopDictation().catch((error: unknown) => console.error('could not stop Dictation', error))
   }
   useImperativeHandle(ref, () => ({
     focus: () => input.current?.focus(),
     listen: () => void listen(),
+    // The line cannot hold a line break.
+    add: (heard) => void save({ text: heard.replace(/\s+/g, ' ').trim(), spokenAt: new Date() }),
   }))
 
   // Saves by itself once the talking stops.
@@ -171,7 +195,7 @@ export function EntryLine({
               setHint('')
               if (listening) stopListening('cancelled')
               // A second press in a row is still about what was being said.
-              else if (speech === 'off') setLine((line) => bringBack({ ...line, text: '' }))
+              else if (speech === 'off') setLine((line) => bringBack({ ...line, draft: EMPTY }))
             }
             completeProject(event, text, projects, setText)
           }}

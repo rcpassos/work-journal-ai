@@ -745,6 +745,165 @@ it('adds what a Siri Shortcut heard', async () => {
   expect(await section('Done').findByText('Corrigi o erro do login')).toBeTruthy()
 })
 
+it.each([
+  ['a task', 'Tarefa enviar fatura amanhã às 15h #acme'],
+  ['a task that says when first', 'Lembra-me amanhã às 15h de enviar fatura #acme.'],
+])('stores %s spoken in the app as it was meant when saving it again', async (_, said) => {
+  const save = journal.add
+  journal.add = () => Promise.reject(new Error('disk full'))
+  const user = await openWithDraft('Tarefa half typed')
+  send({ kind: 'speak' })
+  await pass(100)
+  dictate(said)
+  await pass(3200)
+  expect(lineSays()).toBe(said)
+  expect(screen.getByText('Tomorrow 15:00')).toBeTruthy()
+
+  // Saving by hand is using the window, which then stays.
+  journal.add = save
+  await user.keyboard('{Enter}')
+  await pass(3000)
+  expect(await journal.tasks()).toMatchObject([
+    { text: 'Enviar fatura', project: 'acme', schedule: { date: shiftDay(today, 1), time: '15:00' } },
+  ])
+  expect(await logged()).toEqual([])
+  expect(desktop.hideWindow).not.toHaveBeenCalled()
+
+  // The draft was typed, and is still read that way.
+  expect(lineSays()).toBe('Tarefa half typed')
+  await user.keyboard('{Enter}')
+  await pass(100)
+  expect(await logged()).toEqual(['Tarefa half typed'])
+  expect(await journal.tasks()).toHaveLength(1)
+})
+
+it('reads a spoken line that failed to save as spoken until it is emptied', async () => {
+  const save = journal.add
+  journal.add = () => Promise.reject(new Error('disk full'))
+  const user = await openWithDraft('')
+  send({ kind: 'add', text: 'Tarefa enviar fatura' })
+  await pass(100)
+  journal.add = save
+  await user.type(entryLine(), 's{Enter}')
+  await pass(100)
+  expect(await journal.tasks()).toMatchObject([{ text: 'Enviar faturas' }])
+
+  journal.add = () => Promise.reject(new Error('disk full'))
+  send({ kind: 'add', text: 'Tarefa outra' })
+  await pass(100)
+  journal.add = save
+  await user.clear(entryLine())
+  await user.type(entryLine(), 'Task force meeting{Enter}')
+  await pass(100)
+  expect(await logged()).toEqual(['Task force meeting'])
+  expect(await journal.tasks()).toHaveLength(1)
+})
+
+it('saves a spoken line again on the day it was said, whatever day it is or is on screen', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true, now: new Date(2030, 0, 7, 23, 50) })
+  const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+  const save = journal.add
+  journal.add = () => Promise.reject(new Error('disk full'))
+  open()
+  send({ kind: 'add', text: 'Corrigi o login.' })
+  send({ kind: 'add', text: 'Tarefa enviar fatura amanhã' })
+  await pass(100)
+  vi.setSystemTime(new Date(2030, 0, 8, 0, 10))
+  await comeBack()
+  await user.click(screen.getByRole('button', { name: 'Previous day' }))
+  await user.click(screen.getByRole('button', { name: 'Previous day' }))
+
+  journal.add = save
+  await user.type(entryLine(), '{Enter}')
+  await pass(100)
+  await user.keyboard('{Enter}')
+  await pass(100)
+  expect(await journal.tasks()).toMatchObject([
+    { text: 'Enviar fatura', schedule: { date: '2030-01-08' } },
+  ])
+  expect(await journal.log('2030-01-01', '2030-01-31')).toMatchObject([
+    { text: 'Corrigi o login', day: '2030-01-07' },
+  ])
+})
+
+it('shows a spoken task that is saved again after midnight', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true, now: new Date(2030, 0, 7, 23, 50) })
+  const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+  const save = journal.add
+  journal.add = () => Promise.reject(new Error('disk full'))
+  open()
+  send({ kind: 'add', text: 'Tarefa enviar fatura amanhã' })
+  await pass(100)
+  vi.setSystemTime(new Date(2030, 0, 8, 0, 10))
+  await comeBack()
+
+  journal.add = save
+  await user.type(entryLine(), '{Enter}')
+  await pass(100)
+  expect(screen.getByRole('heading', { name: /^Today/ })).toBeTruthy()
+  expect(section('To do').getByText('Enviar fatura')).toBeTruthy()
+})
+
+it('gives back what a Siri Shortcut heard when it fails to save, and saves it once', async () => {
+  const save = journal.add
+  journal.add = () => Promise.reject(new Error('disk full'))
+  const user = await openWithDraft('')
+  send({ kind: 'add', text: 'Tarefa enviar fatura\namanhã às 15h.' })
+  await pass(3000)
+  expect(screen.getByText('That did not work: disk full')).toBeTruthy()
+  expect(lineSays()).toBe('Tarefa enviar fatura amanhã às 15h.')
+  expect(desktop.hideWindow).not.toHaveBeenCalled()
+
+  journal.add = save
+  await user.type(entryLine(), '{Enter}')
+  await pass(100)
+  expect(await journal.tasks()).toMatchObject([
+    { text: 'Enviar fatura', schedule: { date: shiftDay(today, 1), time: '15:00' } },
+  ])
+  expect(await logged()).toEqual([])
+  expect(lineSays()).toBe('')
+})
+
+it('keeps what a Siri Shortcut heard behind the line being typed when it fails to save', async () => {
+  const save = journal.add
+  journal.add = () => Promise.reject(new Error('disk full'))
+  const user = await openWithDraft('Half a thought')
+  send({ kind: 'add', text: 'Tarefa enviar fatura' })
+  await pass(100)
+  expect(lineSays()).toBe('Half a thought')
+  expect(screen.getByText(/Your other text is kept/)).toBeTruthy()
+
+  journal.add = save
+  await user.keyboard('{Enter}')
+  await pass(100)
+  expect(await logged()).toEqual(['Half a thought'])
+  expect(lineSays()).toBe('Tarefa enviar fatura')
+  await user.keyboard('{Enter}')
+  await pass(100)
+  expect(await journal.tasks()).toMatchObject([{ text: 'Enviar fatura' }])
+  expect(await logged()).toEqual(['Half a thought'])
+})
+
+it('keeps what a Siri Shortcut heard out of what is being spoken when it fails to save', async () => {
+  const save = journal.add
+  await openWithDraft('Half a thought')
+  send({ kind: 'speak' })
+  await pass(100)
+  journal.add = () => Promise.reject(new Error('disk full'))
+  send({ kind: 'add', text: 'Tarefa enviar fatura' })
+  await pass(100)
+  expect(lineSays()).toBe('')
+  journal.add = save
+  dictate('Corrigi o login')
+  await pass(3200)
+  expect(await logged()).toEqual(['Corrigi o login'])
+  expect(lineSays()).toBe('Tarefa enviar fatura')
+  await userEvent.setup({ advanceTimers: vi.advanceTimersByTime }).keyboard('{Enter}')
+  await pass(100)
+  expect(await journal.tasks()).toMatchObject([{ text: 'Enviar fatura' }])
+  expect(lineSays()).toBe('Half a thought')
+})
+
 it('asks for a backup when it opens and whenever the window comes back', async () => {
   open()
   expect(desktop.backUp).toHaveBeenCalledTimes(1)
