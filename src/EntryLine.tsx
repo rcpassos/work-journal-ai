@@ -1,5 +1,4 @@
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react'
-import { flushSync } from 'react-dom'
 import { Mic } from 'lucide-react'
 import { dayOf } from './journal/days'
 import { parseEntry, type Entry } from './journal/entry'
@@ -10,14 +9,12 @@ import { completeProject, suggestion } from './projects'
 const PAUSE_MS = 2500
 /** Dictation may still correct its last words after it is told to stop. */
 const SETTLE_MS = 400
-/** WebKit tells of a key that composes, such as ~ before a, just after the text it wrote. */
-const COMPOSING_KEY_MS = 50
 /** Stop waiting for someone who never started talking. */
 const SILENCE_MS = 20_000
 
 /** What browsers call any key that an input method took. */
 const COMPOSING_KEY = 229
-/** No more than this can be composed by hand while Dictation settles. */
+/** An accent, or little more, is all that can be composed by hand in that time. */
 const COMPOSED_BY_HAND = 3
 
 /** Modifiers, arrows and the like have longer names, and leave the text alone. */
@@ -94,24 +91,12 @@ export function EntryLine({
   const session = useRef(0)
   /** Whether a key is down that has yet to change the text. Dictation presses none. */
   const typing = useRef(false)
-  /** The draft before a composed change, until its key shows that it was typed. */
-  const unproven = useRef<{ draft: Draft; timer: number } | null>(null)
   const entry = read(listening ? { text, spokenAt: new Date() } : draft)
 
   function setText(text: string) {
     setHint('')
     // Emptied, it is no longer what was said.
     setLine((line) => ({ ...line, draft: text === '' ? EMPTY : { ...line.draft, text } }))
-  }
-
-  /** Keeps a composed change, or undoes it when no key explains it: Dictation can compose too. */
-  function settleComposed(typed: boolean) {
-    if (unproven.current === null) return
-    const { draft, timer } = unproven.current
-    clearTimeout(timer)
-    unproven.current = null
-    // At once, as the key being pressed acts on what the field says.
-    if (!typed) flushSync(() => setLine((line) => bringBack({ ...line, draft })))
   }
 
   /** Saves a text that is not in the line, which gets it when that fails. */
@@ -135,7 +120,7 @@ export function EntryLine({
   async function listen() {
     if (listening) return stopListening('ending')
     // Its last words would end up in the new session.
-    if (speech === 'cancelled' || unproven.current !== null) return
+    if (speech === 'cancelled') return
     const started = ++session.current
     setHint('')
     setLine(({ draft, waiting }) => ({
@@ -203,25 +188,17 @@ export function EntryLine({
           value={text}
           onChange={(event) => {
             const { isComposing, data } = event.nativeEvent as InputEvent
-            if (speech === 'cancelled' && !typing.current) {
-              // The last words of a cancelled session. React puts the text back.
-              if (!isComposing || (data ?? '').length > COMPOSED_BY_HAND) return
-              // Or an accent, whose key is still to come.
-              unproven.current ??= {
-                draft,
-                timer: window.setTimeout(() => settleComposed(false), COMPOSING_KEY_MS),
-              }
-            }
-            // A key writes once, or again by repeating. Composing can take several changes.
-            if (!isComposing) typing.current = false
+            // WebKit tells of the key of an accent only after what it wrote.
+            const accent = isComposing && (data ?? '').length <= COMPOSED_BY_HAND
+            // The last words of a cancelled session. React puts the text back.
+            if (speech === 'cancelled' && !typing.current && !accent) return
+            // A key writes once, or again by repeating.
+            typing.current = false
             setText(event.target.value)
           }}
           onKeyUp={() => (typing.current = false)}
           onKeyDown={(event) => {
-            const composing = event.keyCode === COMPOSING_KEY
-            const written = composing && unproven.current !== null
-            settleComposed(composing)
-            typing.current = !written && (composing || writes(event.key))
+            typing.current = event.keyCode !== COMPOSING_KEY && writes(event.key)
             if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
               if (listening) stopListening('ending')
               else void finish(false)
@@ -233,7 +210,7 @@ export function EntryLine({
               // A second press in a row is still about what was being said.
               else if (speech === 'off') setLine((line) => bringBack({ ...line, draft: EMPTY }))
             }
-            completeProject(event, event.currentTarget.value, projects, setText)
+            completeProject(event, text, projects, setText)
           }}
         />
         <button

@@ -693,24 +693,6 @@ it.each([
   expect(await logged()).toEqual(['Cartão'])
 })
 
-it.each(
-  [
-    ['nothing', '', 'Half a thought'],
-    ['Shift', '{Shift>}', 'Half a thought'],
-    ['a letter', 's', 'Half a thoughts'],
-    ['Enter', '{Enter}', ''],
-  ].flatMap(([key, keys, left]) => ['Cancel this.', 'É.'].map((late) => [late, key, keys, left])),
-)('takes back late words that come composed, %s, when %s follows', async (late, _, keys, left) => {
-  const user = await cancelSpeaking(() => send({ kind: 'speak' }), 'Half a thought')
-  compose(late, late)
-  if (keys !== '') await user.keyboard(keys)
-  await pass(600)
-  expect(lineSays()).toBe(left)
-  await user.keyboard('{Enter}')
-  await pass(100)
-  expect(await logged()).toEqual([left === '' ? 'Half a thought' : left])
-})
-
 it('refuses late words that come composed, though the next key looks composed too', async () => {
   await cancelSpeaking(() => send({ kind: 'speak' }), 'Half a thought')
   compose('Cancel this.', 'Cancel this.')
