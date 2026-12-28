@@ -29,6 +29,7 @@ What changed in each released version, newest first. Every `vX.Y.Z` section here
 - Moving a task to tomorrow changes only its date. It could bring back an older line, description or time when the screen had not refreshed since they were saved.
 - Editing a task always shows the day it will be due, also while Tab can finish its project.
 - Reminders follow your tasks even when the log or the list of projects cannot be read.
+- After you cancel a spoken entry with Escape, late words from Dictation no longer replace what you were typing while a key such as Shift is held, and an accent typed right away, such as ã, is kept.
 
 ## 0.23.1 — 2026-12-27
 
