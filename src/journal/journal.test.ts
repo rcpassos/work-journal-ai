@@ -138,6 +138,47 @@ describe('tasks', () => {
     expect((await journal.tasks()).map(when)).toEqual(['2027-01-08 09:00'])
   })
 
+  it('starts from the note as it is stored once its turn comes, with its date counted from when it was written', async () => {
+    const id = await add('Send invoice')
+    now = at(30, 9)
+    await Promise.all([
+      journal.editNote(id, parseEntry('Send invoice 313 #acme tomorrow 15:00', now)!),
+      journal.makeTask(id),
+    ])
+    const [task, ...others] = await journal.tasks()
+    expect(others).toEqual([])
+    expect(task).toMatchObject({ id, text: 'Send invoice 313', project: 'acme' })
+    expect(when(task)).toBe('2026-12-29 15:00')
+    expect((await stored()).notes).toEqual([])
+  })
+
+  it('starts from what was typed when a note is edited into one', async () => {
+    const id = await add('Send invoice')
+    await journal.editNote(id, parseEntry('Send invoice 313', now)!)
+    expect(await journal.makeTask(id, parseTask('Call Ana today', now)!)).toBe(true)
+    expect((await journal.tasks()).map((task) => [task.text, when(task)])).toEqual([
+      ['Call Ana', '2026-12-28'],
+    ])
+  })
+
+  it.each<[string, (id: string) => Promise<unknown>]>([
+    ['deleted', (id) => journal.remove('note', id)],
+    [
+      'made a task and changed',
+      async (id) => {
+        await journal.makeTask(id, parseTask('Send invoice', now)!)
+        await edit(id, 'Send invoice 313 tomorrow', 'Include the VAT number')
+      },
+    ],
+  ])('does not make a task of a note that was just %s', async (_, change) => {
+    const id = await add('Send invoice')
+    await change(id)
+    const before = await stored()
+    expect(await journal.makeTask(id)).toBe(false)
+    expect(await journal.makeTask(id, parseTask('Call Ana', now)!)).toBe(false)
+    expect(await stored()).toEqual(before)
+  })
+
   it('keeps a description, into the log as well', async () => {
     const id = await add('[] Send invoice')
     await edit(id, 'Send invoice', 'Ask Rui for the VAT number.')

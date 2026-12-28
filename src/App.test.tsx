@@ -1394,6 +1394,63 @@ it('only reads again on Refresh, after an edit and a move to tomorrow', async ()
   expect(await journal.tasks()).toEqual(before)
 })
 
+const editNote = async (line: string) => {
+  await userEvent.click(await screen.findByRole('button', { name: 'Send invoice' }))
+  const input = screen.getByRole('textbox', { name: 'Edit Send invoice' })
+  await userEvent.clear(input)
+  await userEvent.type(input, `${line}{Enter}`)
+}
+const makeTask = () => userEvent.click(screen.getByRole('button', { name: 'Make Send invoice a task' }))
+
+it('makes a task of the note just saved, though the refresh after it failed', async () => {
+  await add('Send invoice')
+  open()
+  await screen.findByText('Send invoice')
+  const reads = failRefreshes()
+  await editNote('Send invoice 313 #acme tomorrow')
+  await waitFor(() => expect(cannotRefresh()).toBeTruthy())
+  await makeTask()
+  expect(await screen.findByText('Now a task.')).toBeTruthy()
+  reads.mockRestore()
+  expect(await journal.tasks()).toMatchObject([
+    { text: 'Send invoice 313', project: 'acme', schedule: { date: shiftDay(today, 1) } },
+  ])
+  expect(await logged()).toEqual([])
+})
+
+it('makes a task of what is typed after [], though the note was saved since it was read', async () => {
+  const id = await add('Send invoice')
+  open()
+  await screen.findByText('Send invoice')
+  await journal.editNote(id, parseEntry('Send invoice 313', new Date())!)
+  await editNote('[[] Call Ana today')
+  expect(await section('To do').findByText('Call Ana')).toBeTruthy()
+  expect(await journal.tasks()).toMatchObject([{ text: 'Call Ana', schedule: { date: today } }])
+  expect(await logged()).toEqual([])
+})
+
+it.each<[string, (id: string) => Promise<unknown>]>([
+  ['deleted', (id) => journal.remove('note', id)],
+  [
+    'made a task and changed',
+    async (id) => {
+      await journal.makeTask(id, parseTask('Send invoice', new Date())!)
+      await reschedule(id, 'in 3 days')
+    },
+  ],
+])('leaves a note that was %s since it was read as it is when asked for a task', async (_, change) => {
+  const id = await add('Send invoice')
+  open()
+  await screen.findByText('Send invoice')
+  await change(id)
+  const stored = async () => [await journal.tasks(), await journal.log(today, today)]
+  const before = await stored()
+  await makeTask()
+  expect(await section('Done').findByText('Nothing logged on this day.')).toBeTruthy()
+  expect(screen.queryByText('Now a task.')).toBeNull()
+  expect(await stored()).toEqual(before)
+})
+
 it('says what an action did beside a refresh that fails, until the window is left', async () => {
   await add('Send invoice')
   open()

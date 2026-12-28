@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Check, ListTodo, Moon, Trash2 } from 'lucide-react'
 import { EditLine } from './EntryLine'
-import { joinProject, parseEntry, parseTask, type Entry } from './journal/entry'
+import { joinProject, parseEntry, type Entry } from './journal/entry'
 import type { LogItem, Task, TaskChange } from './journal/journal'
 import { canWait, formatSchedule } from './journal/schedule'
 import { TaskEditor } from './TaskEditor'
@@ -74,6 +74,7 @@ export function LogRow({
   projects,
   added,
   onUndo,
+  onMakeTask,
   onEdit,
   onRemove,
 }: {
@@ -81,6 +82,7 @@ export function LogRow({
   projects: string[]
   added: boolean
   onUndo: () => void
+  onMakeTask: () => void
   /** With a task when the note turns out to be one. */
   onEdit: (entry: Entry) => void
   onRemove: () => void
@@ -123,15 +125,7 @@ export function LogRow({
       onRemove={item.occurrence === null ? onRemove : undefined}
       actions={
         isNote && (
-          <RowButton
-            label={`Make ${item.text} a task`}
-            title="Make it a task"
-            onClick={() => {
-              // "Tomorrow" is counted from when it was written.
-              const task = parseTask(joinProject(item), new Date(item.at))
-              if (task !== null) onEdit(task)
-            }}
-          >
+          <RowButton label={`Make ${item.text} a task`} title="Make it a task" onClick={onMakeTask}>
             <ListTodo size={14} />
           </RowButton>
         )
