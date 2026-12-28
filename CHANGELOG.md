@@ -2,6 +2,12 @@
 
 What changed in each released version, newest first. Every `vX.Y.Z` section here is published verbatim as that release's notes, so each bullet is a plain sentence, with no Markdown emphasis. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing).
 
+## 0.23.6 — 2026-12-28
+
+- What you change in a task while two saves of it are still running is no longer lost when it goes back to what the first one saved: the editor stays open with it, and the next Save stores it.
+- Saving a repeating task twice no longer says that it was changed in the meantime when the only change was your own first save, moved to the next day because that day was already done.
+- When a repeating task is completed or changed elsewhere while you edit it, the editor shows the day it is really due once you save. It could show an earlier day, though the right one was stored.
+
 ## 0.23.5 — 2026-12-28
 
 - Cancelling an edit of a task while it is still being saved, and opening the task again, no longer closes the second edit and loses what was typed in it.
