@@ -15,6 +15,9 @@ export default defineConfig({
     // renders it, and asks for jsdom in its own docblock rather than putting
     // every other test in a browser it has no use for.
     include: ["src/**/*.test.ts", "src/**/*.test.tsx"],
+    // The installer's tests start many real processes, which pass the default
+    // 5 seconds when other work shares the machine.
+    testTimeout: 20_000,
     // Journal Day is a local-calendar decision, so the suite pins a timezone
     // rather than inheriting the machine's. Lisbon has a DST transition, which
     // the Journal Day tests rely on.

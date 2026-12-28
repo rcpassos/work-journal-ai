@@ -1,7 +1,8 @@
 name: release
 
 # Pushing a vX.Y.Z tag builds the DMG and publishes it as a GitHub release.
-# The version lives in src-tauri/tauri.conf.json; the tag must match it.
+# The version lives in package.json, where src-tauri/tauri.conf.json reads it;
+# the tag must match it.
 
 on:
   push:
@@ -30,11 +31,11 @@ jobs:
             echo "Tag $GITHUB_REF_NAME is not of the form vX.Y.Z — not releasing." >&2
             exit 1
           fi
-          config_version=$(jq -r .version src-tauri/tauri.conf.json)
+          package_version=$(jq -r .version package.json)
           tag_version="${GITHUB_REF_NAME#v}"
-          if [ "$config_version" != "$tag_version" ]; then
-            echo "Tag $GITHUB_REF_NAME says $tag_version, src-tauri/tauri.conf.json says $config_version." >&2
-            echo "Bump the version in src-tauri/tauri.conf.json and commit it before tagging." >&2
+          if [ "$package_version" != "$tag_version" ]; then
+            echo "Tag $GITHUB_REF_NAME says $tag_version, package.json says $package_version." >&2
+            echo "Bump the version in package.json and commit it before tagging." >&2
             exit 1
           fi
 

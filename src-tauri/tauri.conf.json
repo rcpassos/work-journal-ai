@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "Work Journal",
-  "version": "0.23.4",
+  "version": "../package.json",
   "identifier": "com.rafaelpassos.work-journal",
   "build": {
     "frontendDist": "../dist",
