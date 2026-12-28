@@ -197,7 +197,8 @@ export default function App({ journal, desktop }: { journal: Journal; desktop: D
       // What was said belongs to the day it was said on, whichever is on screen.
       const on = spokenAt === null ? day : dayOf(spokenAt)
       setAdded(await journal.add(entry, on))
-      if (spokenAt !== null) setDay(on)
+      // A task is to do today, though it was said yesterday.
+      if (spokenAt !== null) setDay(entry.kind === 'task' ? today : on)
     })
     // The window is needed to try again.
     if (!saved) stay()

@@ -826,6 +826,24 @@ it('saves a spoken line again on the day it was said, whatever day it is or is o
   ])
 })
 
+it('shows a spoken task that is saved again after midnight', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true, now: new Date(2030, 0, 7, 23, 50) })
+  const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+  const save = journal.add
+  journal.add = () => Promise.reject(new Error('disk full'))
+  open()
+  send({ kind: 'add', text: 'Tarefa enviar fatura amanhã' })
+  await pass(100)
+  vi.setSystemTime(new Date(2030, 0, 8, 0, 10))
+  await comeBack()
+
+  journal.add = save
+  await user.type(entryLine(), '{Enter}')
+  await pass(100)
+  expect(screen.getByRole('heading', { name: /^Today/ })).toBeTruthy()
+  expect(section('To do').getByText('Enviar fatura')).toBeTruthy()
+})
+
 it('gives back what a Siri Shortcut heard when it fails to save, and saves it once', async () => {
   const save = journal.add
   journal.add = () => Promise.reject(new Error('disk full'))
