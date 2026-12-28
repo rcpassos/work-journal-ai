@@ -2,6 +2,10 @@
 
 What changed in each released version, newest first. Every `vX.Y.Z` section here is published verbatim as that release's notes, so each bullet is a plain sentence, with no Markdown emphasis. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing).
 
+## 0.23.4 — 2026-12-28
+
+- The libraries the app is built with are updated to versions that fix known security problems, including the one that secures its connection when it checks for and downloads updates.
+
 ## 0.23.3 — 2026-12-28
 
 - The install command only moves, puts back or deletes copies of Work Journal it kept itself. A file or folder of yours with a similar name stays where it is, and when one is in the way the installer says so and leaves the installed app alone.
