@@ -2,6 +2,12 @@
 
 What changed in each released version, newest first. Every `vX.Y.Z` section here is published verbatim as that release's notes, so each bullet is a plain sentence, with no Markdown emphasis. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing).
 
+## Unreleased
+
+- Cancelling an edit of a task while it is still being saved, and opening the task again, no longer closes the second edit and loses what was typed in it.
+- A task being edited when the day turns moves to To do with what you typed, and with the choice between that and what is stored when there is one. It used to close.
+- A task being edited under Later stays on screen when Later is closed.
+
 ## 0.23.4 — 2026-12-28
 
 - The libraries the app is built with are updated to versions that fix known security problems, including the one that secures its connection when it checks for and downloads updates.
