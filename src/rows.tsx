@@ -8,6 +8,7 @@ import { TaskEditor } from './TaskEditor'
 
 export function TaskRow({
   task,
+  hidden,
   today,
   projects,
   added,
@@ -18,6 +19,8 @@ export function TaskRow({
   onRemove,
 }: {
   task: Task
+  /** Out of sight, and only there to keep what is typed in its editor. */
+  hidden: boolean
   today: string
   projects: string[]
   added: boolean
@@ -39,7 +42,7 @@ export function TaskRow({
 
   if (opened !== null) {
     return (
-      <li className="-mx-2 my-1 rounded-md bg-raised p-3">
+      <li hidden={hidden} className="-mx-2 my-1 rounded-md bg-raised p-3">
         <TaskEditor
           task={opened}
           projects={projects}
@@ -50,6 +53,9 @@ export function TaskRow({
       </li>
     )
   }
+
+  // Its editor has just closed, and nothing is left to keep.
+  if (hidden) return null
 
   return (
     <Row

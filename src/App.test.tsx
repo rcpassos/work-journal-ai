@@ -1980,6 +1980,24 @@ describe('a task being edited when the day turns', () => {
     expect(await journal.tasks()).toEqual([])
   })
 
+  it.each([
+    ['another day is on screen', () => click('Previous day')],
+    ['a search hides it', () => user.type(screen.getByRole('searchbox'), 'zzz')],
+  ])('keeps what is typed while %s', async (_, leaveIt) => {
+    await add('[] Send invoice tomorrow')
+    open()
+    await pass(100)
+    await click('Later (1)')
+    await click(/^Send invoice/)
+    await type('Description', 'Ask Rui.')
+    await leaveIt()
+    await midnight()
+    expect(screen.queryByRole('form')).toBeNull()
+    await click('Show')
+    expect(listed()).toEqual(['Edit Send invoice'])
+    expect(holds('Description')).toBe('Ask Rui.')
+  })
+
   it('stays in sight when the Mac travels back to the day before, also with Later closed', async () => {
     await add('[] Send invoice today')
     await add('[] Plan 2030 in 3 days')
@@ -2193,6 +2211,109 @@ describe('a note that could not be saved on the way to something else', () => {
     send({ kind: 'speak' })
     await screen.findByRole('textbox', { name: 'Edit Send invoice' })
     expect(document.activeElement).toBe(entryLine())
+  })
+})
+
+describe('a task being edited while something else is looked at', () => {
+  const notice = 'A task is still being edited.'
+  const show = () => userEvent.click(screen.getByRole('button', { name: 'Show' }))
+  const editor = () => screen.queryByRole('form', { name: 'Edit Send invoice' })
+
+  /** Opens a journal with two tasks, and types about the one to send. */
+  async function openAndType() {
+    await add('[] Send invoice')
+    await add('[] Call Ana')
+    open()
+    await openTask()
+    await userEvent.type(field('Description'), 'Ask Rui.')
+  }
+
+  /** It is out of sight, said to be there, and back with what was typed when asked for. */
+  async function isKept() {
+    expect(screen.getByText(notice)).toBeTruthy()
+    expect(editor()).toBeNull()
+    await show()
+    expect(editor()).toBeTruthy()
+    expect(screen.queryByText(notice)).toBeNull()
+    expect(holds('Description')).toBe('Ask Rui.')
+    expect(await journal.tasks()).toMatchObject([{ details: null }, { details: null }])
+    await save()
+    await closed()
+    expect(await screen.findByText('Ask Rui.')).toBeTruthy()
+  }
+
+  it('is kept when a search finds other tasks', async () => {
+    await openAndType()
+    await userEvent.type(search(), 'ana')
+    expect(screen.getByRole('button', { name: 'Call Ana' })).toBeTruthy()
+    await isKept()
+  })
+
+  it('is kept when a search finds nothing', async () => {
+    await openAndType()
+    await userEvent.type(search(), 'zzz')
+    expect(await screen.findByText('Nothing found.')).toBeTruthy()
+    expect(screen.queryByRole('heading', { name: 'To do' })).toBeNull()
+    await isKept()
+  })
+
+  it('is kept on another day, and through a search there', async () => {
+    await openAndType()
+    await userEvent.click(previousDay())
+    expect(screen.queryByRole('heading', { name: 'To do' })).toBeNull()
+    await userEvent.type(search(), 'ana')
+    await isKept()
+  })
+
+  it('stays open when the search finds it, and when that is cleared', async () => {
+    await openAndType()
+    await userEvent.type(search(), 'invoice')
+    expect(editor()).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Send invoice' })).toBeNull()
+    expect(screen.queryByText(notice)).toBeNull()
+    await userEvent.clear(search())
+    expect(screen.getAllByRole('form')).toHaveLength(1)
+    expect(holds('Description')).toBe('Ask Rui.')
+    expect(document.activeElement).toBe(search())
+  })
+
+  it('is kept when it was opened from a search', async () => {
+    await add('[] Send invoice in 3 days')
+    open()
+    await screen.findByRole('button', { name: 'Later (1)' })
+    await userEvent.type(search(), 'invoice')
+    await openTask(/^Send invoice/)
+    await userEvent.type(field('Description'), 'Ask Rui.')
+    await userEvent.clear(search())
+    expect(editor()).toBeTruthy()
+    expect(holds('Description')).toBe('Ask Rui.')
+  })
+
+  it('closes out of sight once its save is done', async () => {
+    const { release } = await openWithSlowWrite()
+    await describeTask('First')
+    await userEvent.type(search(), 'zzz')
+    expect(screen.getByText(notice)).toBeTruthy()
+    await release()
+    await waitFor(() => expect(screen.queryByText(notice)).toBeNull())
+    await userEvent.clear(search())
+    expect(await screen.findByText('First')).toBeTruthy()
+    expect(screen.queryByRole('form')).toBeNull()
+  })
+
+  it('has the choice it asks for when it was refused out of sight', async () => {
+    const id = await add('[] Send invoice')
+    open()
+    await openTask()
+    await changeTask(id, { details: 'Include reference 313' })
+    const answer = holdAnswer()
+    await userEvent.type(field('Description'), 'Ask Rui.')
+    await save()
+    await userEvent.click(previousDay())
+    await answer()
+    await show()
+    expect((await refused()).textContent).toContain('DescriptionInclude reference 313')
+    expect(holds('Description')).toBe('Ask Rui.')
   })
 })
 
