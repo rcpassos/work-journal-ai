@@ -713,6 +713,11 @@ it('takes every other edit made right after cancelling', async () => {
 /** What a key that composes writes, and what an input method could write with no key. */
 const compose = (value: string, data: string) =>
   fireEvent.input(entryLine(), { target: { value }, isComposing: true, data })
+/** Dictation composes too, a letter at a time. */
+function composeWords(line: string, words: string) {
+  fireEvent.compositionStart(entryLine())
+  for (let end = 1; end <= words.length; end++) compose(line + words.slice(0, end), words.slice(0, end))
+}
 /** WebKit's code for a key that an input method took. */
 const composingKey = () => fireEvent.keyDown(entryLine(), { key: '~', keyCode: 229 })
 
@@ -721,6 +726,7 @@ it.each([
   ['before', (write: () => void) => (composingKey(), write(), letGo('~'))],
 ])('takes an accent typed right after cancelling, its key told %s its text', async (_, press) => {
   const user = await cancelSpeaking(() => send({ kind: 'speak' }), 'Cart')
+  fireEvent.compositionStart(entryLine())
   press(() => compose('Cart~', '~'))
   await pass(100)
   expect(lineSays()).toBe('Cart~')
@@ -734,14 +740,17 @@ it.each([
   composingKey()
   dictate('Cancel this.')
   expect(lineSays()).toBe('Cartã')
+  fireEvent.compositionEnd(entryLine())
+  composeWords('Cartã', 'Cancel')
+  expect(lineSays()).toBe('Cartã')
   await user.keyboard('o{Enter}')
   await pass(600)
   expect(await logged()).toEqual(['Cartão'])
 })
 
-it('refuses late words that come composed, though the next key looks composed too', async () => {
+it.each(['Cancel this.', 'É.'])('refuses "%s" that comes composed, though the next key looks composed too', async (late) => {
   await cancelSpeaking(() => send({ kind: 'speak' }), 'Half a thought')
-  compose('Cancel this.', 'Cancel this.')
+  composeWords('Half a thought', late)
   composingKey()
   await pass(600)
   expect(lineSays()).toBe('Half a thought')
