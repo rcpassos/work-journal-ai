@@ -29,7 +29,7 @@ export function TaskRow({
   onEdit: (change: Partial<TaskChange>, from: Task) => Promise<EditOutcome | null>
   onRemove: () => void
 }) {
-  /** The task as it was when its editor opened, for as long as that is open. */
+  /** The task as it was when its editor opened, for as long as that is open. A copy each time. */
   const [opened, setOpened] = useState<Task | null>(null)
   const { schedule } = task
   const overdue = schedule !== null && schedule.date < today
@@ -43,13 +43,9 @@ export function TaskRow({
         <TaskEditor
           task={opened}
           projects={projects}
-          onSave={async (change, from) => {
-            const outcome = await onEdit(change, from)
-            // Stays open when it could not be saved, with everything typed.
-            if (outcome === 'saved') setOpened(null)
-            return outcome
-          }}
-          onCancel={() => setOpened(null)}
+          onSave={onEdit}
+          // Not one opened since: a save may end after its editor was cancelled.
+          onClose={() => setOpened((current) => (current === opened ? null : current))}
         />
       </li>
     )
@@ -65,7 +61,7 @@ export function TaskRow({
           <span className={overdue ? 'text-danger' : ''}>{formatSchedule(schedule, today)}</span>
         )
       }
-      onEdit={() => setOpened(task)}
+      onEdit={() => setOpened({ ...task })}
       onRemove={onRemove}
       actions={
         canWait(schedule, today) && (

@@ -300,6 +300,8 @@ export default function App({ journal, desktop }: { journal: Journal; desktop: D
   const later = tasks.filter((task) => !isDue(task))
   // Whatever was just added is never out of sight.
   const laterOpen = showLater || later.some((task) => task.id === added)
+  // Nor is a task being edited, which would lose what is typed.
+  const laterShown = later.filter((task) => laterOpen || held.some(({ id }) => id === task.id))
   const searching = term.trim() !== ''
   const projects = loaded?.projects ?? []
   // Leaving a note's line saves it, and what it was left for may hide it.
@@ -431,25 +433,30 @@ export default function App({ journal, desktop }: { journal: Journal; desktop: D
         ) : (
           <>
             {day === today && (
-              <Section title="To do" empty={loaded && 'Nothing to do.'}>
+              <Section
+                title="To do"
+                empty={loaded && 'Nothing to do.'}
+                more={
+                  later.length > 0 && [
+                    <li key="later" className="mt-5 mb-1">
+                      <button
+                        className="flex items-center gap-1 rounded text-xs font-semibold text-soft hover:text-ink"
+                        aria-expanded={laterOpen}
+                        onClick={() => {
+                          setAdded(null)
+                          setShowLater(!laterOpen)
+                        }}
+                      >
+                        <ChevronRight size={12} className={laterOpen ? 'rotate-90' : ''} />
+                        Later ({later.length})
+                      </button>
+                    </li>,
+                    ...laterShown.map(taskRow),
+                  ]
+                }
+              >
                 {due.map(taskRow)}
               </Section>
-            )}
-            {day === today && later.length > 0 && (
-              <section>
-                <button
-                  className="flex items-center gap-1 rounded text-xs font-semibold text-soft hover:text-ink"
-                  aria-expanded={laterOpen}
-                  onClick={() => {
-                    setAdded(null)
-                    setShowLater(!laterOpen)
-                  }}
-                >
-                  <ChevronRight size={12} className={laterOpen ? 'rotate-90' : ''} />
-                  Later ({later.length})
-                </button>
-                {laterOpen && <ul className="mt-1">{later.map(taskRow)}</ul>}
-              </section>
             )}
             <Section title="Done" empty={loaded?.day === day && 'Nothing logged on this day.'}>
               {log && log.map(logRow)}
@@ -512,12 +519,26 @@ function searchable({ text, project, details }: Task): string {
   return `${text}${project === null ? '\n' : ` #${project} `}${details ?? ''}`.toLowerCase()
 }
 
-function Section({ title, empty, children }: { title: string; empty: React.ReactNode; children: React.ReactNode }) {
-  const isEmpty = !Array.isArray(children) || children.length === 0
+function Section({
+  title,
+  empty,
+  more,
+  children,
+}: {
+  title: string
+  empty: React.ReactNode
+  /** Rows under a heading of their own. */
+  more?: React.ReactNode[] | false
+  children: React.ReactNode[] | false
+}) {
+  // One list: a row that moves between the two, as when the day turns, is still
+  // the same row to React, and keeps what is being typed in it.
+  const rows = [...(children || []), ...(more || [])]
   return (
     <section>
       <h2 className="text-xs font-semibold text-soft">{title}</h2>
-      {isEmpty ? <p className="py-1.5 text-soft">{empty}</p> : <ul className="mt-1">{children}</ul>}
+      {(!children || children.length === 0) && <p className="py-1.5 text-soft">{empty}</p>}
+      {rows.length > 0 && <ul className="mt-1">{rows}</ul>}
     </section>
   )
 }

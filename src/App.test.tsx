@@ -1628,6 +1628,380 @@ it('does not take a description an earlier version stored untrimmed for one that
   expect(await journal.tasks()).toMatchObject([{ project: 'acme', details: 'Include reference 313' }])
 })
 
+/** Has the next answer to saving a task wait for its turn, though the journal is done. */
+function holdAnswer(edit = journal.editTask) {
+  let answer = () => {}
+  vi.spyOn(journal, 'editTask').mockImplementationOnce((...args) => {
+    const outcome = edit(...args)
+    outcome.catch(() => {})
+    return new Promise((resolve) => (answer = () => resolve(outcome)))
+  })
+  return () => act(async () => answer())
+}
+const cancel = () => userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+
+/** Opens a journal with one task, whose next change is written once that is called. */
+async function openWithSlowWrite(task = 'Send invoice') {
+  const database = openTestDatabase()
+  journal = createJournal(database)
+  const id = await add(`[] ${task}`)
+  open()
+  await section('Done').findByText('Nothing logged on this day.')
+  let release = () => {}
+  const { write } = database
+  vi.spyOn(database, 'write').mockImplementationOnce(async (statements) => {
+    await new Promise<void>((resolve) => (release = resolve))
+    await write(statements)
+  })
+  return { id, release: () => act(async () => release()) }
+}
+
+it('keeps a newer edit open when the save of a cancelled one is done', async () => {
+  const { release } = await openWithSlowWrite()
+  await describeTask('First')
+  await cancel()
+  await openTask()
+  await userEvent.type(field('Description'), 'Second')
+  await release()
+  await waitFor(async () => expect(await journal.tasks()).toMatchObject([{ details: 'First' }]))
+  await comeBack()
+  expect(holds('Description')).toBe('Second')
+  expect(document.activeElement).toBe(field('Description'))
+
+  await userEvent.type(field('Description'), ' and third')
+  await save()
+  expect((await refused()).textContent).toContain('DescriptionFirst')
+  expect(await journal.tasks()).toMatchObject([{ details: 'First' }])
+  await userEvent.click(screen.getByRole('button', { name: 'Use mine' }))
+  await closed()
+  expect(await journal.tasks()).toMatchObject([{ details: 'Second and third' }])
+})
+
+it('stays open with what is typed after Save, and saves that next', async () => {
+  const { release } = await openWithSlowWrite()
+  await describeTask('First')
+  await userEvent.type(field('Description'), ' and more')
+  const typing = field('Description') as HTMLTextAreaElement
+  typing.setSelectionRange(5, 5)
+  await release()
+  await waitFor(async () => expect(await journal.tasks()).toMatchObject([{ details: 'First' }]))
+  await comeBack()
+  expect(holds('Description')).toBe('First and more')
+  expect(document.activeElement).toBe(typing)
+  expect(typing.selectionStart).toBe(5)
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(await journal.tasks()).toMatchObject([{ details: 'First' }])
+
+  await userEvent.type(field('Task'), ' #acme')
+  await save()
+  await closed()
+  expect(await journal.tasks()).toMatchObject([{ project: 'acme', details: 'First and more' }])
+})
+
+it('empties again what was just saved when it is emptied after Save', async () => {
+  const { release } = await openWithSlowWrite()
+  await describeTask('First')
+  await userEvent.clear(field('Description'))
+  await release()
+  await waitFor(async () => expect(await journal.tasks()).toMatchObject([{ details: 'First' }]))
+  await save()
+  await closed()
+  expect(await journal.tasks()).toMatchObject([{ details: null }])
+})
+
+it.each([
+  ['more is typed', ' and more', 'First and more'],
+  ['it is emptied', null, null],
+])('saves again what is saved a second time before the first is done, once %s', async (_, more, stored) => {
+  const { release } = await openWithSlowWrite()
+  await describeTask('First')
+  if (more === null) await userEvent.clear(field('Description'))
+  else await userEvent.type(field('Description'), more)
+  await save()
+  await release()
+  await closed()
+  expect(await journal.tasks()).toMatchObject([{ details: stored }])
+})
+
+it('asks before a second save replaces what something else stored after the first', async () => {
+  const { id, release } = await openWithSlowWrite()
+  await describeTask('First')
+  await userEvent.type(field('Description'), ' and more')
+  const [task] = await journal.tasks()
+  const change = journal.editTask(id, { details: 'Include reference 313' }, { ...task, details: 'First' })
+  await save()
+  await release()
+  await change
+  expect((await refused()).textContent).toContain('DescriptionInclude reference 313')
+  expect(holds('Description')).toBe('First and more')
+  expect(await journal.tasks()).toMatchObject([{ details: 'Include reference 313' }])
+  await userEvent.click(screen.getByRole('button', { name: 'Use mine' }))
+  await closed()
+  expect(await journal.tasks()).toMatchObject([{ details: 'First and more' }])
+})
+
+it('says what came of the second save when the first is refused', async () => {
+  const id = await add('[] Send invoice')
+  open()
+  await openTask()
+  await changeTask(id, { details: 'Include reference 313' })
+  const answer = holdAnswer()
+  await userEvent.type(field('Description'), 'First')
+  await save()
+  await userEvent.type(field('Description'), ' and more')
+  await changeTask(id, { details: 'Include reference 314' })
+  await save()
+  await answer()
+  await waitFor(() =>
+    expect(screen.getByRole('alert').textContent).toContain('DescriptionInclude reference 314'),
+  )
+  expect(holds('Description')).toBe('First and more')
+  expect(await journal.tasks()).toMatchObject([{ details: 'Include reference 314' }])
+})
+
+it('closes on a double click on Save, also when a repeat starts later than asked', async () => {
+  const { id, release } = await openWithSlowWrite('Send invoice 2030-01-07 every mon') // a Monday
+  await userEvent.click(await screen.findByRole('button', { name: 'Later (1)' }))
+  await openTask(/^Send invoice/)
+  await userEvent.click(screen.getByRole('button', { name: 'Thursday' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Monday' }))
+  await save()
+  await save()
+  await release()
+  await closed()
+  await waitFor(() => expect(screen.getByText('Thu 10 Jan 2030, every thu')).toBeTruthy())
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(await journal.tasks()).toMatchObject([{ id, schedule: { date: '2030-01-10' } }])
+})
+
+it.each([
+  ['Cancel', () => cancel()],
+  ['Escape', () => userEvent.keyboard('{Escape}')],
+])('closes on %s while it is being saved', async (_, leaveIt) => {
+  const { release } = await openWithSlowWrite()
+  await describeTask('First')
+  await userEvent.type(field('Description'), ' and more')
+  await leaveIt()
+  expect(screen.queryByRole('form')).toBeNull()
+  await release()
+  expect(await screen.findByText('First')).toBeTruthy()
+  expect(await journal.tasks()).toMatchObject([{ details: 'First' }])
+})
+
+it.each<[string, (id: string) => Promise<unknown>, Journal['editTask']?]>([
+  ['saved it', async () => {}],
+  ['was refused for a newer line', (id) => changeTask(id, { details: 'Ask Ana.' })],
+  ['found it completed', (id) => journal.complete(id, null, null)],
+  ['failed', async () => {}, () => Promise.reject(new Error('disk full'))],
+])('leaves the choice a newer edit asks for alone when a cancelled one %s', async (_, meanwhile, edit) => {
+  const id = await add('[] Send invoice')
+  open()
+  await openTask()
+  await meanwhile(id)
+  const answer = holdAnswer(edit)
+  await userEvent.type(field('Description'), 'First')
+  await save()
+  await cancel()
+
+  await openTask()
+  await userEvent.type(field('Description'), 'Second')
+  const undone = (await journal.log(today, today)).at(0)
+  if (undone) await journal.undo(undone)
+  await changeTask(id, { details: 'Include reference 313' })
+  await save()
+  const asks = (await refused()).textContent
+  expect(asks).toContain('DescriptionInclude reference 313')
+  await answer()
+  expect(screen.getByRole('alert').textContent).toBe(asks)
+  expect(holds('Description')).toBe('Second')
+  expect(await journal.tasks()).toMatchObject([{ details: 'Include reference 313' }])
+})
+
+describe('a task being edited when the day turns', () => {
+  let user: ReturnType<typeof userEvent.setup>
+  let database: ReturnType<typeof openTestDatabase>
+  const click = async (name: string | RegExp) => {
+    await user.click(screen.getByRole('button', { name }))
+    await pass(100)
+  }
+  const type = (name: string, text: string) => user.type(field(name), text)
+  const midnight = () => pass(31_000)
+  /** The words of every task on screen, or its editor's name, with Later where it begins. */
+  const listed = () =>
+    [...screen.getByRole('main').querySelectorAll('[aria-expanded], li')]
+      .filter((row) => row.querySelector('[aria-expanded]') === null)
+      .map((row) => row.querySelector('form')?.getAttribute('aria-label') ?? row.textContent)
+
+  beforeEach(async () => {
+    vi.useFakeTimers({ now: new Date(2030, 0, 7, 23, 59, 45) }) // a Monday
+    // Testing Library waits on the clock after every event, and moves only Jest's.
+    vi.stubGlobal('jest', { advanceTimersByTime: vi.advanceTimersByTime })
+    user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    database = openTestDatabase()
+    journal = createJournal(database)
+  })
+  afterEach(() => void vi.unstubAllGlobals())
+
+  /** Leaves two versions of a description to choose from, across midnight. */
+  async function refuse() {
+    const id = await add('[] Send invoice tomorrow')
+    open()
+    await pass(100)
+    await click('Later (1)')
+    await click(/^Send invoice/)
+    await type('Description', 'Stored first')
+    vi.spyOn(journal, 'projects').mockRejectedValueOnce(new Error('disk busy'))
+    await click('Save')
+    expect(cannotRefresh()).toBeTruthy()
+    await click(/^Send invoice/)
+    await type('Description', 'Second draft')
+    await click('Save')
+    expect(screen.getByText('Stored first')).toBeTruthy()
+
+    const writes = vi.spyOn(database, 'write')
+    await midnight()
+    expect(writes).not.toHaveBeenCalled()
+    expect(listed()).toEqual(['Edit Send invoice'])
+    expect(holds('Description')).toBe('Second draft')
+    expect(screen.getByText('Stored first')).toBeTruthy()
+    return id
+  }
+
+  it('moves to To do with both versions, and saves the one typed once that is chosen', async () => {
+    await refuse()
+    expect(await journal.tasks()).toMatchObject([{ details: 'Stored first' }])
+    await click('Use mine')
+    expect(screen.queryByRole('form')).toBeNull()
+    expect(await journal.tasks()).toMatchObject([
+      { text: 'Send invoice', details: 'Second draft', schedule: { date: '2030-01-08' } },
+    ])
+  })
+
+  it('leaves the stored version when it is cancelled', async () => {
+    await refuse()
+    await click('Cancel')
+    expect(section('To do').getByText('Stored first')).toBeTruthy()
+    expect(await journal.tasks()).toMatchObject([{ details: 'Stored first' }])
+  })
+
+  it('asks again when the same field changes once more', async () => {
+    const id = await refuse()
+    await changeTask(id, { details: 'Stored later' })
+    await click('Use mine')
+    expect(screen.getByText('Stored later')).toBeTruthy()
+    expect(await journal.tasks()).toMatchObject([{ details: 'Stored later' }])
+    await click('Use mine')
+    expect(await journal.tasks()).toMatchObject([{ details: 'Second draft' }])
+  })
+
+  it('keeps what is typed about each task, and the caret where it is', async () => {
+    for (const line of ['Call Ana', 'Send invoice tomorrow', 'Book flight tomorrow 09:00', 'Plan 2030 in 3 days']) {
+      await add(`[] ${line}`)
+    }
+    open()
+    await pass(100)
+    await click('Later (3)')
+    for (const [task, text] of [['Plan 2030', 'Ask Rui.'], ['Send invoice', 'Reference 313'], ['Call Ana', 'At noon']]) {
+      await user.click(screen.getByRole('button', { name: new RegExp(`^${task}`) }))
+      await user.type(within(screen.getByRole('form', { name: `Edit ${task}` })).getByLabelText('Description'), text)
+    }
+    const typing = document.activeElement as HTMLTextAreaElement
+    typing.setSelectionRange(2, 2)
+    await midnight()
+
+    expect(listed()).toEqual([
+      'Book flightToday 09:00',
+      'Edit Send invoice',
+      'Edit Call Ana',
+      'Later (1)',
+      'Edit Plan 2030',
+    ])
+    expect(document.activeElement).toBe(typing)
+    await user.keyboard(' 12')
+    expect(screen.getAllByLabelText<HTMLTextAreaElement>('Description').map(({ value }) => value)).toEqual([
+      'Reference 313',
+      'At 12 noon',
+      'Ask Rui.',
+    ])
+  })
+
+  it('goes on in the field being typed in when that task is the one that moves', async () => {
+    await add('[] Call Ana')
+    await add('[] Send invoice tomorrow')
+    open()
+    await pass(100)
+    await click('Later (1)')
+    await click(/^Send invoice/)
+    await type('Description', 'Ask Rui.')
+    await midnight()
+    expect(listed()).toEqual(['Edit Send invoice', 'Call Ana'])
+    await user.keyboard(' Then send.')
+    await click('Save')
+    expect(await journal.tasks()).toMatchObject([{ details: 'Ask Rui. Then send.' }, { text: 'Call Ana' }])
+  })
+
+  it('empties the fields that were emptied, and keeps what a repeat counts from', async () => {
+    const id = await add('[] Review #acme today every 2 days')
+    await changeTask(id, { details: 'Ask Rui.' })
+    await journal.complete(id, '2030-01-07', null)
+    const before = (await journal.tasks())[0]
+    open()
+    await pass(100)
+    await click('Later (1)')
+    await click(/^Review/)
+    await user.clear(field('Description'))
+    vi.setSystemTime(new Date(2030, 0, 8, 23, 59, 45))
+    await midnight()
+    expect(listed()).toEqual(['Edit Review'])
+    await click('Save')
+    expect(await journal.tasks()).toEqual([{ ...before, details: null }])
+    expect(await journal.log('2030-01-07', '2030-01-09')).toMatchObject([{ text: 'Review', day: '2030-01-07' }])
+  })
+
+  it.each<[string, (id: string) => Promise<unknown>]>([
+    ['completed', (id) => journal.complete(id, '2030-01-08', null)],
+    ['deleted', (id) => journal.remove('task', id)],
+  ])('keeps what is typed about one that was %s meanwhile until it is cancelled', async (how, change) => {
+    const id = await add('[] Send invoice tomorrow')
+    open()
+    await pass(100)
+    await click('Later (1)')
+    await click(/^Send invoice/)
+    await type('Description', 'Ask Rui.')
+    await change(id)
+    await comeBack()
+    await midnight()
+    expect(listed()).toEqual(['Edit Send invoice'])
+    await click('Save')
+    expect(screen.getByRole('alert').textContent).toContain(`${how} in the meantime`)
+    expect(holds('Description')).toBe('Ask Rui.')
+    await click('Cancel')
+    expect(section('To do').getByText('Nothing to do.')).toBeTruthy()
+    expect(await journal.tasks()).toEqual([])
+  })
+
+  it('stays in sight when the Mac travels back to the day before, also with Later closed', async () => {
+    await add('[] Send invoice today')
+    await add('[] Plan 2030 in 3 days')
+    open()
+    await pass(100)
+    await click(/^Send invoice/)
+    await type('Description', 'Ask Rui.')
+    vi.setSystemTime(new Date(2030, 0, 6, 23))
+    await comeBack()
+    await pass(100)
+    expect(section('To do').getByText('Nothing to do.')).toBeTruthy()
+    expect(listed()).toEqual(['Later (2)', 'Edit Send invoice'])
+    await click('Later (2)')
+    expect(listed()).toEqual(['Later (2)', 'Edit Send invoice', 'Plan 2030Thu 10 Jan'])
+    await click('Later (2)')
+    expect(listed()).toEqual(['Later (2)', 'Edit Send invoice'])
+    expect(holds('Description')).toBe('Ask Rui.')
+    await click('Cancel')
+    expect(listed()).toEqual(['Later (2)'])
+  })
+})
+
 const editNote = async (line: string) => {
   await userEvent.click(await screen.findByRole('button', { name: 'Send invoice' }))
   const input = screen.getByRole('textbox', { name: 'Edit Send invoice' })
