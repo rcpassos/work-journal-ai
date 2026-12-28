@@ -2,7 +2,7 @@
 
 What changed in each released version, newest first. Every `vX.Y.Z` section here is published verbatim as that release's notes, so each bullet is a plain sentence, with no Markdown emphasis. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing).
 
-## Unreleased
+## 0.23.3 — 2026-12-28
 
 - The install command only moves, puts back or deletes copies of Work Journal it kept itself. A file or folder of yours with a similar name stays where it is, and when one is in the way the installer says so and leaves the installed app alone.
 - Editing a task saves only the fields you change. It could bring back an older line, description, date or repeat when the screen had not refreshed since they were saved.
