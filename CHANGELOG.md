@@ -2,6 +2,12 @@
 
 What changed in each released version, newest first. Every `vX.Y.Z` section here is published verbatim as that release's notes, so each bullet is a plain sentence, with no Markdown emphasis. See [CONTRIBUTING.md](CONTRIBUTING.md#releasing).
 
+## Unreleased
+
+- Editing a task saves only the fields you change. It could bring back an older line, description, date or repeat when the screen had not refreshed since they were saved.
+- If a field you changed was also changed in the meantime, nothing is saved until you choose: the editor shows what is stored, and keeps what you typed.
+- A task that is completed, deleted or moved to another day while you edit it no longer takes what you typed with it. The editor stays open and says what happened when you save.
+
 ## 0.23.2 — 2026-12-28
 
 - If installing or updating with the install command fails, the version you already had stays, or is put back, and the installer says what went wrong.

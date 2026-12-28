@@ -4,7 +4,7 @@ import type { Desktop, Message } from './desktop'
 import { EntryLine, type EntryLineHandle } from './EntryLine'
 import { dayOf, formatDay, monthOf, nameDay, shiftDay, weekOf } from './journal/days'
 import type { Entry } from './journal/entry'
-import { remindersFor, type Journal, type LogItem, type Task } from './journal/journal'
+import { remindersFor, type EditOutcome, type Journal, type LogItem, type Task } from './journal/journal'
 import { logAsMarkdown, standupAsMarkdown } from './journal/markdown'
 import { LogRow, TaskRow } from './rows'
 
@@ -31,6 +31,8 @@ export default function App({ journal, desktop }: { journal: Journal; desktop: D
   const [asked, setAsked] = useState(0)
   /** Why the screen does not show the latest, when it does not. */
   const [notRead, setNotRead] = useState<string | null>(null)
+  /** The tasks being edited, as they were when their editors opened. */
+  const [held, setHeld] = useState<Task[]>([])
   const [found, setFound] = useState<LogItem[]>([])
   const [showLater, setShowLater] = useState(false)
   const [added, setAdded] = useState<string | null>(null)
@@ -68,6 +70,11 @@ export default function App({ journal, desktop }: { journal: Journal; desktop: D
     }
   }, [journal, day, asked])
   const reload = useCallback(() => setAsked((asked) => asked + 1), [])
+
+  const hold = useCallback((task: Task) => {
+    setHeld((held) => [...held, task])
+    return () => setHeld((held) => held.filter((one) => one !== task))
+  }, [])
 
   /** Does something, says so when it fails, and answers whether it was done. */
   async function run(action: () => Promise<unknown>): Promise<boolean> {
@@ -271,7 +278,13 @@ export default function App({ journal, desktop }: { journal: Journal; desktop: D
     if (event.key === 'Escape' && !event.defaultPrevented) void desktop.hideWindow()
   }
 
-  const tasks = loaded?.tasks ?? []
+  const read = loaded?.tasks ?? []
+  // Those no longer to do come first: React moves the others around them, and a
+  // field that is moved loses focus.
+  const tasks = [
+    ...held.filter(({ id }) => !read.some((task) => task.id === id)),
+    ...read.map((task) => held.find(({ id }) => id === task.id) ?? task),
+  ]
   const due = tasks.filter(isDue)
   const later = tasks.filter((task) => !isDue(task))
   // Whatever was just added is never out of sight.
@@ -286,11 +299,18 @@ export default function App({ journal, desktop }: { journal: Journal; desktop: D
       today={today}
       projects={projects}
       added={task.id === added}
+      onHold={hold}
       onComplete={() =>
         run(() => journal.complete(task.id, task.schedule?.date ?? null, task.schedule?.time ?? null))
       }
       onPostpone={() => run(() => journal.postpone(task.id))}
-      onEdit={(change) => run(() => journal.editTask(task.id, change))}
+      onEdit={async (change, from) => {
+        let outcome: EditOutcome | null = null
+        await run(async () => {
+          outcome = await journal.editTask(task.id, change, from)
+        })
+        return outcome
+      }}
       onRemove={() => run(() => journal.remove('task', task.id))}
     />
   )
