@@ -15,7 +15,7 @@ const SILENCE_MS = 20_000
 /** What browsers call any key that an input method took. */
 const COMPOSING_KEY = 229
 /** What an accent is composed from, such as ~ before a. Dictation composes too, but words. */
-const ACCENT_MARK = /^[\p{Sk}\p{Lm}~]$/u
+const ACCENT_MARK = /^[\p{Sk}\p{Lm}~'"]$/u
 
 /** Whether a key can change the text. Of the shortcuts, only paste, cut and undo do. */
 const writes = ({ key, metaKey, ctrlKey }: React.KeyboardEvent) =>

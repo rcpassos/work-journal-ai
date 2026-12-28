@@ -748,6 +748,16 @@ it.each([
   expect(await logged()).toEqual(['Cartão'])
 })
 
+// The last two are how the Brazilian and US International layouts write ´ and ¨.
+it.each(['´', '`', '^', '~', '¨', 'ˆ', '˜', "'", '"'])('takes an accent composed from %s right after cancelling', async (mark) => {
+  await cancelSpeaking(() => send({ kind: 'speak' }), 'Half a thought')
+  fireEvent.compositionStart(entryLine())
+  compose(`Half a thought${mark}`, mark)
+  compose('Half a thoughté', 'é')
+  await pass(600)
+  expect(lineSays()).toBe('Half a thoughté')
+})
+
 it.each(['Cancel this.', 'É.'])('refuses "%s" that comes composed, though the next key looks composed too', async (late) => {
   await cancelSpeaking(() => send({ kind: 'speak' }), 'Half a thought')
   composeWords('Half a thought', late)
