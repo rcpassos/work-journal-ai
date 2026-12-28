@@ -18,6 +18,8 @@ unopened="$app.unopened"
 # that version's Info.plist, so it never speaks for a version that took its place.
 # Without it, nobody knows, and the installed version is the one to go back to.
 mark="$applications/.work-journal.unopened"
+# What the app calls itself. Up to 0.21.0 it was com.pipecodes.work-journal.
+ids="com.pipecodes.work-journal com.rafaelpassos.work-journal"
 latest="https://github.com/rcpassos/work-journal-ai/releases/latest/download/latest.json"
 
 fail() {
@@ -25,12 +27,42 @@ fail() {
   exit 1
 }
 
+# Whether anything has this name, a link that leads nowhere included.
+exists() {
+  [ -e "$1" ] || [ -L "$1" ]
+}
+
+# Renames $1 to $2, never into or over what is already there.
+move() {
+  ! exists "$2" && mv "$1" "$2"
+}
+
+# Whether this is a copy of the app itself. Only these are ever moved or deleted.
+is_work_journal() {
+  [ -d "$1" ] && [ ! -L "$1" ] || return 1
+  found=$(plutil -extract CFBundleIdentifier raw -o - "$1/Contents/Info.plist" 2>/dev/null) || return 1
+  for id in $ids; do
+    [ "$found" != "$id" ] || return 0
+  done
+  return 1
+}
+
+# Whether this is a version the installer kept: a copy of the app, under one of
+# the names above. The glob that finds them also finds .previous.newer-notes.txt.
+is_kept() {
+  if [ "$1" != "$unopened" ]; then
+    suffix="${1#"$previous"}"
+    [ -z "${suffix//.newer/}" ] || return 1
+  fi
+  is_work_journal "$1"
+}
+
 # Sets kept to the version to go back to, or to nothing: the newest one that was
 # moved aside, and one that did not open only when there is no other.
 find_kept() {
   kept=""
   for copy in "$unopened" "$previous" "$previous".newer*; do
-    [ ! -e "$copy" ] || kept="$copy"
+    ! is_kept "$copy" || kept="$copy"
   done
 }
 
@@ -39,7 +71,7 @@ find_kept() {
 finish() {
   trap '' HUP INT TERM
   find_kept
-  if [ -n "$kept" ] && [ ! -e "$app" ]; then
+  if [ -n "$kept" ] && ! exists "$app"; then
     if mv "$kept" "$app"; then
       echo "The version you had is back at $app." >&2
     else
@@ -47,9 +79,9 @@ finish() {
       echo "  mv \"$kept\" \"$app\"" >&2
     fi
   fi
-  if [ -e "$app" ]; then
+  if exists "$app"; then
     for copy in "$unopened" "$previous" "$previous".newer*; do
-      [ ! -e "$copy" ] || echo "Another version is still at $copy." >&2
+      ! is_kept "$copy" || echo "A version of Work Journal is still at $copy." >&2
     done
   fi
   rm -rf "$staging"
@@ -72,32 +104,44 @@ main() {
     fail "the download could not be extracted. Try again."
 
   new="$staging/Work Journal.app"
-  executable=$(plutil -extract CFBundleExecutable raw -o - "$new/Contents/Info.plist") &&
+  is_work_journal "$new" &&
+    executable=$(plutil -extract CFBundleExecutable raw -o - "$new/Contents/Info.plist") &&
     [ -f "$new/Contents/MacOS/$executable" ] && [ -x "$new/Contents/MacOS/$executable" ] ||
     fail "the download is not a complete app. Try again later."
 
-  # Up to 0.21.0 the app was com.pipecodes.work-journal.
-  for id in com.pipecodes.work-journal com.rafaelpassos.work-journal; do
-    osascript -e "if application id \"$id\" is running then quit application id \"$id\"" 2>/dev/null || true
-  done
-
-  if [ -e "$app" ]; then
+  # Where the installed version goes, settled before anything is touched.
+  aside=""
+  if exists "$app"; then
+    is_work_journal "$app" ||
+      fail "what is at $app is not a whole copy of Work Journal, so it was left alone. Move it somewhere else and run this again."
     find_kept
     case "$kept" in
       "$previous"*)
         aside="$kept.newer"
-        if [ "$mark" -ef "$app/Contents/Info.plist" ]; then
-          aside="$unopened"
-          # Only the last one that did not open is kept, or they would pile up.
-          [ ! -e "$unopened" ] || mv "$unopened" "$staging/replaced" ||
-            fail "could not move $unopened out of the way."
-        fi
+        [ ! "$mark" -ef "$app/Contents/Info.plist" ] || aside="$unopened"
         ;;
       *) aside="$previous" ;;
     esac
-    mv "$app" "$aside" || fail "could not move $app out of the way."
+    # Something else may have that name. The next one along is still the newest.
+    while exists "$aside" && ! is_kept "$aside"; do
+      [ "$aside" != "$unopened" ] ||
+        fail "what is at $unopened was not put there by this installer. Move it somewhere else and run this again."
+      aside="$aside.newer"
+    done
   fi
-  mv "$new" "$app" || fail "could not move the new version to $app."
+
+  for id in $ids; do
+    osascript -e "if application id \"$id\" is running then quit application id \"$id\"" 2>/dev/null || true
+  done
+
+  if [ -n "$aside" ]; then
+    # Only the last one that did not open is kept, or they would pile up.
+    if [ "$aside" = "$unopened" ] && is_kept "$unopened"; then
+      mv "$unopened" "$staging/replaced" || fail "could not move $unopened out of the way."
+    fi
+    move "$app" "$aside" || fail "could not move $app out of the way."
+  fi
+  move "$new" "$app" || fail "could not move the new version to $app."
 
   if ! open "$app"; then
     ln -f "$app/Contents/Info.plist" "$mark" || true
