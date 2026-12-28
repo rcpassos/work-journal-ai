@@ -7,6 +7,7 @@ import type { Desktop, Message } from './desktop'
 import { dayOf, shiftDay } from './journal/days'
 import { parseEntry, parseTask } from './journal/entry'
 import { createJournal, type Journal, type TaskChange } from './journal/journal'
+import { formatSchedule } from './journal/schedule'
 import { openTestDatabase } from './journal/testing/database'
 
 const today = dayOf(new Date())
@@ -1812,6 +1813,93 @@ describe('a repeating task given a day that is already done', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Use mine' }))
     await closed()
     expect(await journal.tasks()).toMatchObject([{ schedule: { time: '16:00' } }])
+  })
+})
+
+describe('a repeating task changed elsewhere while it is being edited', () => {
+  const tomorrow = shiftDay(today, 1)
+  const says = () => within(screen.getByRole('form')).getByRole('status').textContent
+
+  async function completeOpen(id: string) {
+    const { schedule } = (await journal.tasks()).find((task) => task.id === id)!
+    expect(await journal.complete(id, schedule!.date, schedule!.time)).toBe(true)
+  }
+
+  async function openThenComplete() {
+    const id = await add('[] Water plants today 14:00 every day')
+    open()
+    await openTask(/^Water plants/)
+    await completeOpen(id)
+    expect(says()).toBe('Today 14:00, every day')
+  }
+
+  it('says when it is due while its description is saved', async () => {
+    await openThenComplete()
+    const answer = holdAnswer()
+    await userEvent.type(field('Description'), 'Ferns')
+    await save()
+    await userEvent.type(field('Description'), ' too')
+    await answer()
+    await waitFor(() => expect(says()).toBe('Tomorrow 14:00, every day'))
+    await save()
+    await closed()
+    expect(await journal.tasks()).toMatchObject([
+      { details: 'Ferns too', schedule: { date: tomorrow, time: '14:00' } },
+    ])
+  })
+
+  it.each<[string, string, (id: string) => Promise<unknown>, string]>([
+    ['completed days late', `${shiftDay(today, -3)} every day`, completeOpen, 'Tomorrow, every day'],
+    ['completed in a short month', '2030-01-31 every month', completeOpen, 'Sun 31 Mar 2030, every month'],
+    [
+      'given another day',
+      'today every day',
+      (id) => changeTask(id, { schedule: { date: '2030-01-07', time: null, repeat: null } }),
+      'Mon 7 Jan 2030',
+    ],
+  ])('says when it is due while its description is saved, once %s', async (_, due, meanwhile, expected) => {
+    const id = await add(`[] Water plants ${due}`)
+    const inLater = due.startsWith('2030')
+    if (inLater) await completeOpen(id) // Now due on 28 February.
+    open()
+    if (inLater) await userEvent.click(await screen.findByRole('button', { name: 'Later (1)' }))
+    await openTask(/^Water plants/)
+    await meanwhile(id)
+    const answer = holdAnswer()
+    await userEvent.type(field('Description'), 'Ferns')
+    await save()
+    await userEvent.type(field('Description'), ' too')
+    await answer()
+    await waitFor(() => expect(says()).toBe(expected))
+    expect((await journal.tasks()).map(({ schedule }) => formatSchedule(schedule!, today))).toEqual([expected])
+  })
+
+  it('says so as well when saving it is refused for a newer description', async () => {
+    await openThenComplete()
+    const [{ id }] = await journal.tasks()
+    await changeTask(id, { details: 'Not the cactus' })
+    await userEvent.type(field('Description'), 'Ferns')
+    await save()
+    expect((await refused()).textContent).toContain('DescriptionNot the cactus')
+    expect(says()).toBe('Tomorrow 14:00, every day')
+  })
+
+  it.each<[string, boolean]>([
+    ['is saved', false],
+    ['fails', true],
+  ])('keeps saying when it is due once "Use mine" %s', async (_, fails) => {
+    await openThenComplete()
+    set('Time', '16:00')
+    await save()
+    await refused()
+    expect(says()).toBe('Tomorrow 16:00, every day')
+
+    const answer = holdAnswer(fails ? () => Promise.reject(new Error('disk full')) : undefined)
+    await userEvent.click(screen.getByRole('button', { name: 'Use mine' }))
+    await userEvent.type(field('Description'), 'Ferns')
+    await answer()
+    await waitFor(() => expect(screen.queryByText(/^Not saved/)).toBeNull())
+    expect(says()).toBe('Tomorrow 16:00, every day')
   })
 })
 

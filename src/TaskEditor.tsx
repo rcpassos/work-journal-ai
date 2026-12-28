@@ -3,7 +3,15 @@ import { Plus, X, type LucideIcon } from 'lucide-react'
 import { dayOf, weekdayOf } from './journal/days'
 import { joinProject, splitProject } from './journal/entry'
 import { changes, type EditOutcome, type Task, type TaskChange } from './journal/journal'
-import { formatSchedule, opening, settle, type RepeatUnit } from './journal/schedule'
+import {
+  formatSchedule,
+  opening,
+  sameSchedule,
+  settle,
+  type RepeatUnit,
+  type Schedule,
+  type Standing,
+} from './journal/schedule'
 import { completeProject, suggestion } from './projects'
 
 const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
@@ -34,7 +42,7 @@ export function TaskEditor({
   const [unit, setUnit] = useState<RepeatUnit | ''>(task.schedule?.repeat?.unit ?? '')
   const [interval, setInterval] = useState(String(task.schedule?.repeat?.interval ?? 1))
   const [weekdays, setWeekdays] = useState(task.schedule?.repeat?.weekdays ?? [])
-  const [refused, setRefused] = useState<Exclude<EditOutcome, { saved: unknown }> | null>(null)
+  const [refused, setRefused] = useState<'completed' | 'deleted' | { newer: Partial<TaskChange> } | null>(null)
   /** What is stored where that is newer than what was opened, once that is known. */
   const newer = typeof refused === 'object' ? (refused?.newer ?? null) : null
 
@@ -68,8 +76,19 @@ export function TaskEditor({
   // Not the task itself: an older version may have stored what these fields
   // tidy up, and that alone changes nothing.
   const [untouched] = useState(typed)
-  // Saved as asked for, and shown as what that comes to.
-  const due = opening({ ...task, ...newer }, schedule).schedule
+  /**
+   * Where the task stood when it was opened, or at the latest save since, and
+   * the schedule in the fields that stands for it.
+   */
+  const [known, setKnown] = useState<{ standing: Standing; schedule: Schedule | null }>({
+    standing: task,
+    schedule,
+  })
+  // Saved as asked for, and shown as what that comes to. One that was not
+  // changed is not saved, so what is stored stays.
+  const due = sameSchedule(schedule, known.schedule)
+    ? known.standing.schedule
+    : opening(known.standing, schedule).schedule
   const finish = suggestion(title, projects)
 
   // A save may take a while, and typing goes on meanwhile.
@@ -82,19 +101,19 @@ export function TaskEditor({
    * as typed, to tell what is changed since, and as stored, to tell what
    * something else changed. A repeat may be stored as due later than asked for.
    */
-  const saved = useRef<{ typed: Partial<Task>; stored: Partial<Task> }>({ typed: {}, stored: {} })
+  const saved = useRef<{ typed: Partial<TaskChange>; stored: Partial<TaskChange> }>({ typed: {}, stored: {} })
   const lastSave = useRef(Promise.resolve())
 
   /**
    * Saves over nothing newer than what was opened or saved here, except for what
    * is `seen`. One at a time: each starts from what the one before it saved.
    */
-  function save(seen: Partial<Task> | null) {
+  function save(seen: Partial<TaskChange> | null) {
     if (said.text === '') return
-    const known = saved.current
+    const savedThen = saved.current
     const thisSave = lastSave.current.then(async () => {
       // What was seen is out of date once a save made since is done.
-      const still = saved.current === known ? seen : null
+      const still = saved.current === savedThen ? seen : null
       const before = {
         typed: { ...saved.current.typed, ...still },
         stored: { ...saved.current.stored, ...still },
@@ -102,6 +121,8 @@ export function TaskEditor({
       const change = changes({ ...untouched, ...before.typed }, typed)
       const outcome = await onSave(change, { ...task, ...before.stored })
       if (outcome === null || typeof outcome === 'string') return setRefused(outcome)
+      const base = { ...untouched, ...before.typed, ...('newer' in outcome ? outcome.newer : change) }
+      setKnown({ standing: outcome.standing, schedule: base.schedule })
       if ('newer' in outcome) return setRefused({ newer: { ...still, ...outcome.newer } })
       setRefused(null)
       saved.current = {
@@ -338,7 +359,7 @@ export function TaskEditor({
 }
 
 /** What is stored in the fields that hold something newer, by the names they have on screen. */
-function stored({ text, project, details, schedule }: Partial<Task>, today: string) {
+function stored({ text, project, details, schedule }: Partial<TaskChange>, today: string) {
   const fields: [string, string | null | undefined][] = [
     ['Task', text],
     ['Project', project && `#${project}`],

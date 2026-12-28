@@ -22,6 +22,10 @@ const note = async (id: string) =>
   (await journal.log('2026-12-28', '2026-12-28')).find((one) => one.id === id)!
 const editNote = async (id: string, line: string) => journal.editNote(id, parseEntry(line, now)!, await note(id))
 const task = async (id: string) => (await journal.tasks()).find((one) => one.id === id)!
+const standing = async (id: string) => {
+  const { schedule, anchor, lastDone } = await task(id)
+  return { schedule, anchor, lastDone }
+}
 const when = ({ schedule }: Task) => schedule && [schedule.date, schedule.time].filter(Boolean).join(' ')
 const complete = async (id: string) => {
   const { schedule } = (await journal.tasks()).find((task) => task.id === id)!
@@ -232,7 +236,7 @@ describe('tasks', () => {
       await edit(id, 'Send invoice #acme today 15:00', 'Old.')
       const from = await task(id)
       await journal.editTask(id, since, from)
-      expect(await journal.editTask(id, change, from)).toEqual({ saved: change })
+      expect(await journal.editTask(id, change, from)).toEqual({ saved: change, standing: await standing(id) })
       expect(await task(id)).toMatchObject({ ...since, ...change })
     })
 
@@ -247,9 +251,7 @@ describe('tasks', () => {
       const from = await task(id)
       await journal.editTask(id, since, from)
       const before = await stored()
-      expect(await journal.editTask(id, { ...change }, from)).toEqual({
-        newer: 'schedule' in since ? { ...since, anchor: null, lastDone: null } : since,
-      })
+      expect(await journal.editTask(id, { ...change }, from)).toEqual({ newer: since, standing: await standing(id) })
       expect(await stored()).toEqual(before)
     })
 
@@ -258,7 +260,7 @@ describe('tasks', () => {
       const from = await task(id)
       await journal.editTask(id, { details: 'Ask Rui.' }, from)
       const change = { details: 'Ask Rui.', project: 'acme' }
-      expect(await journal.editTask(id, change, from)).toEqual({ saved: change })
+      expect(await journal.editTask(id, change, from)).toEqual({ saved: change, standing: await standing(id) })
       expect(await task(id)).toMatchObject(change)
     })
 
@@ -267,10 +269,10 @@ describe('tasks', () => {
       const from = await task(id)
       await journal.editTask(id, { text: '#42 Fix login' }, from)
       const newer = { text: '#42 Fix login', project: 'acme' }
-      expect(await journal.editTask(id, { project: null }, from)).toEqual({ newer })
+      expect(await journal.editTask(id, { project: null }, from)).toEqual({ newer, standing: await standing(id) })
       expect(await task(id)).toMatchObject(newer)
       const change = { text: 'Fix login', project: null }
-      expect(await journal.editTask(id, change, { ...from, ...newer })).toEqual({ saved: change })
+      expect(await journal.editTask(id, change, { ...from, ...newer })).toEqual({ saved: change, standing: await standing(id) })
       expect(await task(id)).toMatchObject(change)
     })
 
@@ -280,7 +282,10 @@ describe('tasks', () => {
       const { schedule } = parseTask('Water plants today 14:00 every day', now)!
       expect(schedule!.date).toBe('2026-12-28')
       const due = { ...schedule, date: '2026-12-29' }
-      expect(await journal.editTask(id, { schedule }, await task(id))).toEqual({ saved: { schedule: due } })
+      expect(await journal.editTask(id, { schedule }, await task(id))).toEqual({
+        saved: { schedule: due },
+        standing: { schedule: due, anchor: '2026-12-28', lastDone: '2026-12-28' },
+      })
       expect((await task(id)).schedule).toEqual(due)
     })
 
@@ -303,7 +308,7 @@ describe('tasks', () => {
       await complete(id)
       const { tasks, ...rest } = await stored()
       const change = { project: 'home', details: 'By transfer.' }
-      expect(await journal.editTask(id, change, from)).toEqual({ saved: change })
+      expect(await journal.editTask(id, change, from)).toEqual({ saved: change, standing: await standing(id) })
       expect(await stored()).toEqual({
         tasks: [{ ...tasks[0], description: 'Rent #home', details: 'By transfer.' }],
         ...rest,
