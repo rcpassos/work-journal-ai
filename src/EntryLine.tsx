@@ -14,8 +14,8 @@ const SILENCE_MS = 20_000
 
 /** What browsers call any key that an input method took. */
 const COMPOSING_KEY = 229
-/** An accent, or little more, is all that can be composed by hand in that time. */
-const COMPOSED_BY_HAND = 3
+/** What an accent is composed from, such as ~ before a. Dictation composes too, but words. */
+const ACCENT_MARK = /^[\p{Sk}\p{Lm}~'"]$/u
 
 /** Whether a key can change the text. Of the shortcuts, only paste, cut and undo do. */
 const writes = ({ key, metaKey, ctrlKey }: React.KeyboardEvent) =>
@@ -94,6 +94,8 @@ export function EntryLine({
   const session = useRef(0)
   /** Whether a key is down that has yet to change the text. Dictation presses none. */
   const typing = useRef(false)
+  /** Whether what is being composed started with an accent's mark. */
+  const accent = useRef(false)
   const entry = read(listening ? { text, spokenAt: new Date() } : draft)
 
   function setText(text: string) {
@@ -192,13 +194,14 @@ export function EntryLine({
           onChange={(event) => {
             const { isComposing, data } = event.nativeEvent as InputEvent
             // WebKit tells of the key of an accent only after what it wrote.
-            const accent = isComposing && (data ?? '').length <= COMPOSED_BY_HAND
+            if (ACCENT_MARK.test(data ?? '')) accent.current = isComposing
             // The last words of a cancelled session. React puts the text back.
-            if (speech === 'cancelled' && !typing.current && !accent) return
+            if (speech === 'cancelled' && !typing.current && !(isComposing && accent.current)) return
             // A key writes once, or again by repeating.
             typing.current = false
             setText(event.target.value)
           }}
+          onCompositionStart={() => (accent.current = false)}
           onKeyUp={() => (typing.current = false)}
           onKeyDown={(event) => {
             typing.current = event.keyCode !== COMPOSING_KEY && writes(event)
