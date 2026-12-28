@@ -561,6 +561,164 @@ it('keeps what is typed right after cancelling, whatever Dictation still writes'
   expect(await logged()).toEqual(['First'])
 })
 
+/** Speaks over a draft and cancels it, with Dictation's late words still to come. */
+async function cancelSpeaking(speak: () => void, draft = 'Remember to send the invoice') {
+  const user = await openWithDraft(draft)
+  speak()
+  await pass(100)
+  dictate('cancel this')
+  await user.keyboard('{Escape}')
+  await pass(100)
+  expect(lineSays()).toBe(draft)
+  return user
+}
+
+it.each(
+  waysToSpeak.flatMap(([way, speak]) =>
+    ['Shift', 'Control', 'Alt', 'Meta'].map((key) => [key, way, speak] as const),
+  ),
+)('keeps late words out of the draft while %s is held, after %s', async (key, _, speak) => {
+  const user = await cancelSpeaking(speak)
+  await user.keyboard(`{${key}>}`)
+  dictate('Cancel this.')
+  expect(lineSays()).toBe('Remember to send the invoice')
+  await user.keyboard(`{/${key}}`)
+  await pass(600)
+  expect(lineSays()).toBe('Remember to send the invoice')
+  expect(await logged()).toEqual([])
+
+  await user.keyboard('{Enter}')
+  await pass(100)
+  await user.keyboard('Second{Enter}')
+  await pass(100)
+  expect(await logged()).toEqual(['Remember to send the invoice', 'Second'])
+})
+
+it('keeps late words out while the keys of the hotkey are still held', async () => {
+  const user = await openWithDraft('Half a thought')
+  await user.keyboard('{Control>}{Alt>}')
+  send({ kind: 'speak' })
+  await pass(100)
+  dictate('cancel this')
+  await user.keyboard('{Escape}')
+  dictate('Cancel this.')
+  await user.keyboard('{/Alt}')
+  dictate('Cancel this.')
+  await user.keyboard('{/Control}{Shift>}')
+  dictate('Cancel this.')
+  await user.keyboard('{/Shift}')
+  await pass(600)
+  expect(lineSays()).toBe('Half a thought')
+})
+
+/** Presses a key that leaves the line saying this, and holds it. */
+function hold(key: string, value: string) {
+  fireEvent.keyDown(entryLine(), { key })
+  fireEvent.input(entryLine(), { target: { value } })
+}
+const letGo = (key: string) => fireEvent.keyUp(entryLine(), { key })
+
+it.each(waysToSpeak)('takes a capital typed right after cancelling, and no late words with it, after %s', async (_, speak) => {
+  const user = await cancelSpeaking(speak, 'Call ')
+  await user.keyboard('{Shift>}')
+  hold('M', 'Call M')
+  expect(lineSays()).toBe('Call M')
+  // Both keys are still down, but this is not what they typed.
+  dictate('Cancel this.')
+  expect(lineSays()).toBe('Call M')
+  letGo('M')
+  dictate('Cancel this.')
+  await user.keyboard('{/Shift}aria{Enter}')
+  dictate('Cancel this.')
+  await pass(600)
+  expect(await logged()).toEqual(['Call Maria'])
+  expect(lineSays()).toBe('')
+
+  await user.keyboard('Second{Enter}')
+  await pass(100)
+  expect(await logged()).toEqual(['Call Maria', 'Second'])
+})
+
+it('takes every other edit made right after cancelling', async () => {
+  const user = await cancelSpeaking(() => send({ kind: 'speak' }), 'Cost')
+  await user.keyboard('{Backspace}')
+  expect(lineSays()).toBe('Cos')
+  await user.keyboard('{Alt>}')
+  hold('€', 'Cos€')
+  letGo('€')
+  await user.keyboard('{/Alt}')
+  expect(lineSays()).toBe('Cos€')
+  // Shift let go before the letter it was pressed for.
+  await user.keyboard('{Shift>}')
+  hold('A', 'Cos€A')
+  await user.keyboard('{/Shift}')
+  dictate('Cancel this.')
+  letGo('a')
+  expect(lineSays()).toBe('Cos€A')
+  // macOS does not tell when a key pressed with Command is let go.
+  await user.keyboard('{Meta>}')
+  hold('v', 'Cos€A pasted')
+  dictate('Cancel this.')
+  expect(lineSays()).toBe('Cos€A pasted')
+  await user.keyboard('{/Meta}')
+  dictate('Cancel this.')
+  await user.keyboard('{Enter}')
+  await pass(600)
+  expect(await logged()).toEqual(['Cos€A pasted'])
+})
+
+/** What a key that composes writes, and what an input method could write with no key. */
+const compose = (value: string, data: string) =>
+  fireEvent.input(entryLine(), { target: { value }, isComposing: true, data })
+/** WebKit's code for a key that an input method took. */
+const composingKey = () => fireEvent.keyDown(entryLine(), { key: '~', keyCode: 229 })
+
+it.each([
+  ['after', (write: () => void) => (write(), composingKey(), letGo('~'))],
+  ['before', (write: () => void) => (composingKey(), write(), letGo('~'))],
+])('takes an accent typed right after cancelling, its key told %s its text', async (_, press) => {
+  const user = await cancelSpeaking(() => send({ kind: 'speak' }), 'Cart')
+  press(() => compose('Cart~', '~'))
+  await pass(100)
+  expect(lineSays()).toBe('Cart~')
+  press(() => {
+    compose('Cart', '')
+    compose('Cartã', 'ã')
+  })
+  await pass(100)
+  expect(lineSays()).toBe('Cartã')
+  dictate('Cancel this.')
+  await user.keyboard('o{Enter}')
+  await pass(600)
+  expect(await logged()).toEqual(['Cartão'])
+})
+
+it.each(
+  [
+    ['nothing', '', 'Half a thought'],
+    ['Shift', '{Shift>}', 'Half a thought'],
+    ['a letter', 's', 'Half a thoughts'],
+    ['Enter', '{Enter}', ''],
+  ].flatMap(([key, keys, left]) => ['Cancel this.', 'É.'].map((late) => [late, key, keys, left])),
+)('takes back late words that come composed, %s, when %s follows', async (late, _, keys, left) => {
+  const user = await cancelSpeaking(() => send({ kind: 'speak' }), 'Half a thought')
+  compose(late, late)
+  if (keys !== '') await user.keyboard(keys)
+  await pass(600)
+  expect(lineSays()).toBe(left)
+  await user.keyboard('{Enter}')
+  await pass(100)
+  expect(await logged()).toEqual([left === '' ? 'Half a thought' : left])
+})
+
+it('refuses late words that come composed, though the next key looks composed too', async () => {
+  await cancelSpeaking(() => send({ kind: 'speak' }), 'Half a thought')
+  compose('Cancel this.', 'Cancel this.')
+  composingKey()
+  await pass(600)
+  expect(lineSays()).toBe('Half a thought')
+})
+
 it('does not lose the draft to a second Escape', async () => {
   const user = await openWithDraft('Half a thought')
   send({ kind: 'speak' })
