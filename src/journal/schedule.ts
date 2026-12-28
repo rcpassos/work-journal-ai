@@ -109,6 +109,11 @@ export function opening(
   return { schedule: { ...asked, date }, anchor: from }
 }
 
+/** Whether a task still to do can be put off to tomorrow: it is due by today, or has no date, and does not repeat. */
+export function canWait(schedule: Schedule | null, today: string): boolean {
+  return schedule === null || (schedule.date <= today && schedule.repeat === null)
+}
+
 export function sameSchedule(one: Schedule | null, other: Schedule | null): boolean {
   return JSON.stringify(one) === JSON.stringify(other)
 }

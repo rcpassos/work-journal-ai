@@ -1,10 +1,9 @@
 import { useState } from 'react'
 import { Check, ListTodo, Moon, Trash2 } from 'lucide-react'
 import { EditLine } from './EntryLine'
-import { shiftDay } from './journal/days'
 import { joinProject, parseEntry, parseTask, type Entry } from './journal/entry'
 import type { LogItem, Task, TaskChange } from './journal/journal'
-import { formatSchedule } from './journal/schedule'
+import { canWait, formatSchedule } from './journal/schedule'
 import { TaskEditor } from './TaskEditor'
 
 export function TaskRow({
@@ -13,6 +12,7 @@ export function TaskRow({
   projects,
   added,
   onComplete,
+  onPostpone,
   onEdit,
   onRemove,
 }: {
@@ -21,6 +21,7 @@ export function TaskRow({
   projects: string[]
   added: boolean
   onComplete: () => void
+  onPostpone: () => void
   /** Answers whether it was saved. */
   onEdit: (change: TaskChange) => Promise<boolean>
   onRemove: () => void
@@ -28,7 +29,6 @@ export function TaskRow({
   const [editing, setEditing] = useState(false)
   const { schedule } = task
   const overdue = schedule !== null && schedule.date < today
-  const canWait = schedule === null || (schedule.date <= today && schedule.repeat === null)
 
   if (editing) {
     return (
@@ -59,19 +59,8 @@ export function TaskRow({
       onEdit={() => setEditing(true)}
       onRemove={onRemove}
       actions={
-        canWait && (
-          <RowButton
-            label={`Move ${task.text} to tomorrow`}
-            title="Tomorrow"
-            onClick={() =>
-              void onEdit({
-                text: task.text,
-                project: task.project,
-                details: task.details,
-                schedule: { date: shiftDay(today, 1), time: schedule?.time ?? null, repeat: null },
-              })
-            }
-          >
+        canWait(schedule, today) && (
+          <RowButton label={`Move ${task.text} to tomorrow`} title="Tomorrow" onClick={onPostpone}>
             <Moon size={14} />
           </RowButton>
         )
