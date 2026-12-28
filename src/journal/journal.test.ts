@@ -23,6 +23,12 @@ const complete = async (id: string) => {
   const { schedule } = (await journal.tasks()).find((task) => task.id === id)!
   return journal.complete(id, schedule?.date ?? null, schedule?.time ?? null)
 }
+/** Every row, to see what a change left alone. */
+const stored = async () => ({
+  tasks: await database.select<Record<string, unknown>>('SELECT * FROM tasks', []),
+  occurrences: await database.select('SELECT * FROM task_occurrences ORDER BY id', []),
+  notes: await database.select('SELECT * FROM notes', []),
+})
 
 describe('the log', () => {
   it('holds notes and completed tasks in the order they happened', async () => {
@@ -146,6 +152,48 @@ describe('tasks', () => {
     expect(await journal.complete(id, '2026-12-28', '15:00')).toBe(false)
     expect(await journal.tasks()).toHaveLength(1)
   })
+
+  it.each(['', ' today', ' today 15:00', ' 2026-12-20 09:00'])(
+    'changes only the date when "Send invoice #acme%s" is put off to tomorrow',
+    async (due) => {
+      const id = await add('[] Send invoice #acme')
+      await edit(id, `Send invoice #acme${due}`, 'Include reference 313')
+      const { tasks, ...rest } = await stored()
+      await journal.postpone(id)
+      expect(await stored()).toEqual({ tasks: [{ ...tasks[0], scheduled_date: '2026-12-29' }], ...rest })
+    },
+  )
+
+  it.each<[string, (id: string) => Promise<unknown>]>([
+    ['deleted', (id) => journal.remove('task', id)],
+    ['completed', complete],
+    ['made repeating', (id) => edit(id, 'Send invoice today every day')],
+    ['moved to a later day', (id) => edit(id, 'Send invoice 2026-12-31')],
+  ])('does not put off a task that was just %s', async (_, change) => {
+    const id = await add('[] Send invoice')
+    await change(id)
+    const before = await stored()
+    await journal.postpone(id)
+    expect(await stored()).toEqual(before)
+  })
+
+  it('puts a task off by what is stored, and the day it is, once its turn comes', async () => {
+    const sent = await add('[] Send invoice')
+    const called = await add('[] Call Ana today 15:00')
+    now = at(28, 23, 59)
+    const changes = [
+      edit(sent, 'Send invoice 2026-12-31'),
+      journal.postpone(sent),
+      edit(called, 'Call Ana and Rui today 16:00'),
+      journal.postpone(called),
+    ]
+    now = at(29, 0, 1)
+    await Promise.all(changes)
+    expect((await journal.tasks()).map((task) => [task.text, when(task)])).toEqual([
+      ['Call Ana and Rui', '2026-12-30 16:00'],
+      ['Send invoice', '2026-12-31'],
+    ])
+  })
 })
 
 describe('a task whose words start with an issue number', () => {
@@ -263,11 +311,6 @@ describe('repeating tasks', () => {
   })
 
   describe('undone after its next time round was replaced', () => {
-    const stored = async () => ({
-      tasks: await database.select('SELECT * FROM tasks', []),
-      occurrences: await database.select('SELECT * FROM task_occurrences ORDER BY id', []),
-      notes: await database.select('SELECT * FROM notes', []),
-    })
     const open = async () =>
       (
         await database.select<{ scheduled_date: string }>(

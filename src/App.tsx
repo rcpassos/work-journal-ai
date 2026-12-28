@@ -282,6 +282,7 @@ export default function App({ journal, desktop }: { journal: Journal; desktop: D
       onComplete={() =>
         run(() => journal.complete(task.id, task.schedule?.date ?? null, task.schedule?.time ?? null))
       }
+      onPostpone={() => run(() => journal.postpone(task.id))}
       onEdit={(change) => run(() => journal.editTask(task.id, change))}
       onRemove={() => run(() => journal.remove('task', task.id))}
     />

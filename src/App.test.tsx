@@ -1104,6 +1104,90 @@ it('closes a task that was saved though the refresh fails', async () => {
   expect(screen.queryByText(/That did not work/)).toBeNull()
 })
 
+const moveToTomorrow = () =>
+  userEvent.click(screen.getByRole('button', { name: 'Move Send invoice to tomorrow' }))
+
+it('moves a task to tomorrow with the description just saved, though the refresh after it failed', async () => {
+  await add('[] Send invoice')
+  open()
+  await userEvent.click(await screen.findByRole('button', { name: 'Send invoice' }))
+  await userEvent.type(field('Description'), 'Include reference 313')
+  vi.spyOn(journal, 'tasks').mockRejectedValueOnce(new Error('disk busy'))
+  await save()
+  await waitFor(() => expect(cannotRefresh()).toBeTruthy())
+  await moveToTomorrow()
+  await waitFor(() => expect(cannotRefresh()).toBeNull())
+  expect(await journal.tasks()).toMatchObject([
+    { text: 'Send invoice', details: 'Include reference 313', schedule: { date: shiftDay(today, 1) } },
+  ])
+})
+
+it('moves a task to tomorrow with the line, project and time saved since it was read', async () => {
+  await add('[] Send invoice today 09:00')
+  open()
+  await userEvent.click(await screen.findByRole('button', { name: /^Send invoice/ }))
+  await userEvent.clear(field('Task'))
+  await userEvent.type(field('Task'), 'Send both invoices #acme')
+  set('Time', '15:00')
+  const stored = journal.tasks
+  const held = holdRefreshes()
+  await save()
+  await waitFor(() => expect(held).toHaveLength(1))
+  await moveToTomorrow()
+  await waitFor(() => expect(held).toHaveLength(2))
+  expect(await stored()).toMatchObject([
+    {
+      text: 'Send both invoices',
+      project: 'acme',
+      schedule: { date: shiftDay(today, 1), time: '15:00', repeat: null },
+    },
+  ])
+})
+
+it.each<[string, (id: string) => Promise<unknown>]>([
+  ['deleted', (id) => journal.remove('task', id)],
+  ['completed', (id) => journal.complete(id, null, null)],
+  ['made repeating', (id) => reschedule(id, 'today every day')],
+  ['moved to a later day', (id) => reschedule(id, 'in 3 days')],
+])('leaves a task that was %s since it was read as it is when asked to move it', async (_, change) => {
+  const id = await add('[] Send invoice')
+  open()
+  await screen.findByText('Send invoice')
+  await change(id)
+  const stored = async () => [await journal.tasks(), await journal.log(today, today)]
+  const before = await stored()
+  await moveToTomorrow()
+  // The move is over once the screen shows the task as it is.
+  await waitFor(() => expect(screen.queryByRole('button', { name: /to tomorrow$/ })).toBeNull())
+  expect(await stored()).toEqual(before)
+})
+const reschedule = (id: string, when: string) =>
+  journal.editTask(id, { ...parseTask(`Send invoice ${when}`, new Date())!, details: null })
+
+it('only reads again on Refresh, after an edit and a move to tomorrow', async () => {
+  const id = await add('[] Send invoice')
+  open()
+  await userEvent.click(await screen.findByRole('button', { name: 'Send invoice' }))
+  await userEvent.type(field('Description'), 'Include reference 313')
+  const reads = failRefreshes()
+  await save()
+  await waitFor(() => expect(reads).toHaveBeenCalledTimes(1))
+  await moveToTomorrow()
+  await waitFor(() => expect(reads).toHaveBeenCalledTimes(2))
+  reads.mockRestore()
+  expect(await journal.tasks()).toMatchObject([
+    { details: 'Include reference 313', schedule: { date: shiftDay(today, 1) } },
+  ])
+
+  // Doing either again would show on a task changed since.
+  await reschedule(id, 'today')
+  const before = await journal.tasks()
+  await userEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+  await waitFor(() => expect(cannotRefresh()).toBeNull())
+  expect(section('To do').getByText('Today')).toBeTruthy()
+  expect(await journal.tasks()).toEqual(before)
+})
+
 it('says what an action did beside a refresh that fails, until the window is left', async () => {
   await add('Send invoice')
   open()
