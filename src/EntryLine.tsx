@@ -17,8 +17,11 @@ const COMPOSING_KEY = 229
 /** An accent, or little more, is all that can be composed by hand in that time. */
 const COMPOSED_BY_HAND = 3
 
-/** Modifiers, arrows and the like have longer names, and leave the text alone. */
-const writes = (key: string) => key.length === 1 || key === 'Backspace' || key === 'Delete'
+/** Whether a key can change the text. Of the shortcuts, only paste, cut and undo do. */
+const writes = ({ key, metaKey, ctrlKey }: React.KeyboardEvent) =>
+  key === 'Backspace' ||
+  key === 'Delete' ||
+  (metaKey || ctrlKey ? /^[vxz]$/i.test(key) : key.length === 1)
 
 /**
  * WebKit tells macOS which field has focus only when it next paints. Dictation
@@ -198,7 +201,7 @@ export function EntryLine({
           }}
           onKeyUp={() => (typing.current = false)}
           onKeyDown={(event) => {
-            typing.current = event.keyCode !== COMPOSING_KEY && writes(event.key)
+            typing.current = event.keyCode !== COMPOSING_KEY && writes(event)
             if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
               if (listening) stopListening('ending')
               else void finish(false)

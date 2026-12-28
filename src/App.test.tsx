@@ -629,6 +629,14 @@ it.each(
   expect(await logged()).toEqual(['Remember to send the invoice', 'Second'])
 })
 
+it.each(['{Meta>}a', '{Meta>}c', '{Control>}e'])('keeps late words out after %s, which types nothing', async (keys) => {
+  const user = await cancelSpeaking(() => send({ kind: 'speak' }))
+  await user.keyboard(keys.replace(/(.)$/, '{$1>}'))
+  dictate('Cancel this.')
+  await pass(600)
+  expect(lineSays()).toBe('Remember to send the invoice')
+})
+
 it('keeps late words out while the keys of the hotkey are still held', async () => {
   const user = await openWithDraft('Half a thought')
   await user.keyboard('{Control>}{Alt>}')
@@ -647,8 +655,8 @@ it('keeps late words out while the keys of the hotkey are still held', async () 
 })
 
 /** Presses a key that leaves the line saying this, and holds it. */
-function hold(key: string, value: string) {
-  fireEvent.keyDown(entryLine(), { key })
+function hold(key: string, value: string, modifiers = {}) {
+  fireEvent.keyDown(entryLine(), { key, ...modifiers })
   fireEvent.input(entryLine(), { target: { value } })
 }
 const letGo = (key: string) => fireEvent.keyUp(entryLine(), { key })
@@ -692,7 +700,7 @@ it('takes every other edit made right after cancelling', async () => {
   expect(lineSays()).toBe('Cos€A')
   // macOS does not tell when a key pressed with Command is let go.
   await user.keyboard('{Meta>}')
-  hold('v', 'Cos€A pasted')
+  hold('v', 'Cos€A pasted', { metaKey: true })
   dictate('Cancel this.')
   expect(lineSays()).toBe('Cos€A pasted')
   await user.keyboard('{/Meta}')
@@ -722,7 +730,10 @@ it.each([
   })
   await pass(100)
   expect(lineSays()).toBe('Cartã')
+  // Its key says nothing about what comes next, even while held.
+  composingKey()
   dictate('Cancel this.')
+  expect(lineSays()).toBe('Cartã')
   await user.keyboard('o{Enter}')
   await pass(600)
   expect(await logged()).toEqual(['Cartão'])
