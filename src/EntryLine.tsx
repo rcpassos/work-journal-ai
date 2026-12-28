@@ -249,6 +249,7 @@ export function EditLine({
   label,
   text,
   entry,
+  autoFocus,
   saving,
   projects,
   onType,
@@ -260,6 +261,7 @@ export function EditLine({
   text: string
   /** What the text says. */
   entry: Entry | null
+  autoFocus: boolean
   saving: boolean
   projects: string[]
   onType: (text: string) => void
@@ -271,7 +273,7 @@ export function EditLine({
   return (
     <div className="flex-1">
       <input
-        autoFocus
+        autoFocus={autoFocus}
         aria-label={label}
         className="w-full rounded border border-amber bg-page px-2 py-1 outline-none"
         value={text}

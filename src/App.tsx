@@ -302,6 +302,8 @@ export default function App({ journal, desktop }: { journal: Journal; desktop: D
   const laterOpen = showLater || later.some((task) => task.id === added)
   const searching = term.trim() !== ''
   const projects = loaded?.projects ?? []
+  // Leaving a note's line saves it, and what it was left for may hide it.
+  const unsaved = edits.find(({ item, saving }) => !saving && (searching || item.day !== day))
 
   const taskRow = (task: Task) => (
     <TaskRow
@@ -332,18 +334,14 @@ export default function App({ journal, desktop }: { journal: Journal; desktop: D
     })
 
   async function saveNote(edit: NoteEdit, entry: Entry, from: Words) {
-    const { id, day } = edit.item
+    const { id } = edit.item
     changeEdit(id, { ...edit, saving: true })
     const outcome = await attempt(async () => {
       const outcome = await journal.editNote(id, entry, from)
       if (outcome === 'saved' && entry.kind === 'task') nowTask(id)
       return outcome
     })
-    if (outcome === 'saved') return changeEdit(id, null)
-    changeEdit(id, { ...edit, saving: false, refused: outcome })
-    // Leaving the line saves it, and what it was left for may have hidden it.
-    setTerm('')
-    setDay(day)
+    changeEdit(id, outcome === 'saved' ? null : { ...edit, saving: false, refused: outcome })
   }
 
   // As with tasks, a note keeps its place while it is being changed.
@@ -469,6 +467,19 @@ export default function App({ journal, desktop }: { journal: Journal; desktop: D
         <span role="status" className="ml-auto">
           {updating} {message || (remindersOff && 'Reminders are off in System Settings › Notifications.')}
         </span>
+        {unsaved && (
+          <span role="alert" className="text-danger">
+            A note is not saved.
+            <CopyButton
+              onClick={() => {
+                setTerm('')
+                setDay(unsaved.item.day)
+              }}
+            >
+              Show
+            </CopyButton>
+          </span>
+        )}
         {notRead !== null && (
           <span role="alert" className="text-danger">
             Could not refresh the screen: {notRead}

@@ -171,6 +171,8 @@ function NoteEditor({
         label={`Edit ${item.text}`}
         text={text}
         entry={entry}
+        // Not when it is back in sight with something typed: the focus may be in use.
+        autoFocus={text === joinProject(item)}
         saving={saving}
         projects={projects}
         onType={(text) => onEdit({ ...edit, text })}

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
 import type { Desktop, Message } from './desktop'
 import { dayOf, shiftDay } from './journal/days'
@@ -1666,6 +1666,7 @@ it('asks before a note edited from an older row replaces what was just saved', a
   await editNote('Send invoice 313')
   await waitFor(() => expect(cannotRefresh()).toBeTruthy())
   reads.mockRestore()
+  const edits = vi.spyOn(journal, 'editNote')
 
   await userEvent.click(screen.getByRole('button', { name: 'Send invoice' }))
   await userEvent.type(noteLine(), ' #acme{Enter}')
@@ -1673,6 +1674,7 @@ it('asks before a note edited from an older row replaces what was just saved', a
   // Neither saving again nor leaving the line is an answer.
   await userEvent.type(noteLine(), '{Enter}')
   await userEvent.click(entryLine())
+  expect(edits).toHaveBeenCalledTimes(2)
   expect(noteLine().value).toBe('Send invoice #acme')
   expect(await logged()).toEqual(['Send invoice 313'])
 
@@ -1751,22 +1753,73 @@ it('keeps a note open with what was typed when it cannot be saved', async () => 
   expect(await logged()).toEqual(['Send invoice 313'])
 })
 
-it.each<[string, () => Promise<void>]>([
-  ['the day before', () => userEvent.click(screen.getByRole('button', { name: 'Previous day' }))],
-  ['a search', () => userEvent.type(screen.getByRole('searchbox', { name: 'Search' }), 'x')],
-])('goes back to a note that could not be saved on the way to %s', async (_, go) => {
-  await add('Send invoice')
-  open()
-  await userEvent.click(await screen.findByRole('button', { name: 'Send invoice' }))
-  await userEvent.type(noteLine(), ' 313')
-  const fail = failEdit()
-  await go()
-  expect(screen.queryByRole('textbox', { name: 'Edit Send invoice' })).toBeNull()
-  await fail()
-  expect(await screen.findByText('That did not work: disk full')).toBeTruthy()
-  expect(noteLine().value).toBe('Send invoice 313')
-  await userEvent.type(noteLine(), '{Enter}')
-  expect(await screen.findByRole('button', { name: 'Send invoice 313' })).toBeTruthy()
+const search = () => screen.getByRole('searchbox', { name: 'Search' })
+const previousDay = () => screen.getByRole('button', { name: 'Previous day' })
+
+describe('a note that could not be saved on the way to something else', () => {
+  beforeEach(async () => {
+    await add('Send invoice')
+    open()
+    await userEvent.click(await screen.findByRole('button', { name: 'Send invoice' }))
+    await userEvent.type(noteLine(), ' 313')
+  })
+
+  /** It is out of sight, said to be there, and back with what was typed when asked for. */
+  async function isKept() {
+    expect(await screen.findByText('A note is not saved.')).toBeTruthy()
+    expect(screen.queryByRole('textbox', { name: 'Edit Send invoice' })).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Show' }))
+    await screen.findByRole('textbox', { name: 'Edit Send invoice' })
+    expect(noteLine().value).toBe('Send invoice 313')
+    expect(screen.queryByText('A note is not saved.')).toBeNull()
+    await userEvent.type(noteLine(), '{Enter}')
+    expect(await screen.findByRole('button', { name: 'Send invoice 313' })).toBeTruthy()
+  }
+
+  it('is kept when that fails after the click', async () => {
+    const fail = failEdit()
+    await userEvent.click(previousDay())
+    expect(screen.queryByText('A note is not saved.')).toBeNull()
+    await fail()
+    expect(screen.getByText('That did not work: disk full')).toBeTruthy()
+    await isKept()
+  })
+
+  it('is kept when that fails between the press and the click', async () => {
+    const fail = failEdit()
+    const user = userEvent.setup()
+    await user.pointer({ keys: '[MouseLeft>]', target: previousDay() })
+    await fail()
+    expect(screen.queryByText('A note is not saved.')).toBeNull()
+    await user.pointer({ keys: '[/MouseLeft]', target: previousDay() })
+    await isKept()
+  })
+
+  it('is kept when a search hides it', async () => {
+    const fail = failEdit()
+    await userEvent.click(search())
+    await fail()
+    await userEvent.type(search(), 'x')
+    await isKept()
+  })
+
+  it('does not take the focus from what is being typed when it is back in sight', async () => {
+    const fail = failEdit()
+    await userEvent.click(search())
+    await fail()
+    await userEvent.type(search(), 'x{Backspace}')
+    expect(noteLine().value).toBe('Send invoice 313')
+    expect(document.activeElement).toBe(search())
+  })
+
+  it('leaves the entry line to what is spoken when that brings it back in sight', async () => {
+    const fail = failEdit()
+    await userEvent.click(previousDay())
+    await fail()
+    send({ kind: 'speak' })
+    await screen.findByRole('textbox', { name: 'Edit Send invoice' })
+    expect(document.activeElement).toBe(entryLine())
+  })
 })
 
 it.each<[string, (id: string) => Promise<unknown>]>([
