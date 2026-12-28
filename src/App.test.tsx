@@ -1815,6 +1815,62 @@ describe('a repeating task given a day that is already done', () => {
   })
 })
 
+describe('a repeating task completed elsewhere while it is being edited', () => {
+  const tomorrow = shiftDay(today, 1)
+  const says = () => within(screen.getByRole('form')).getByRole('status').textContent
+
+  async function openThenComplete() {
+    const id = await add('[] Water plants today 14:00 every day')
+    open()
+    await openTask(/^Water plants/)
+    await journal.complete(id, today, '14:00')
+    expect(says()).toBe('Today 14:00, every day')
+  }
+
+  it('says when it is due while its description is saved', async () => {
+    await openThenComplete()
+    const answer = holdAnswer()
+    await userEvent.type(field('Description'), 'Ferns')
+    await save()
+    await userEvent.type(field('Description'), ' too')
+    await answer()
+    await waitFor(() => expect(says()).toBe('Tomorrow 14:00, every day'))
+    await save()
+    await closed()
+    expect(await journal.tasks()).toMatchObject([
+      { details: 'Ferns too', schedule: { date: tomorrow, time: '14:00' } },
+    ])
+  })
+
+  it('says so as well when saving it is refused for a newer description', async () => {
+    await openThenComplete()
+    const [{ id }] = await journal.tasks()
+    await changeTask(id, { details: 'Not the cactus' })
+    await userEvent.type(field('Description'), 'Ferns')
+    await save()
+    expect((await refused()).textContent).toContain('DescriptionNot the cactus')
+    expect(says()).toBe('Tomorrow 14:00, every day')
+  })
+
+  it.each<[string, boolean]>([
+    ['is saved', false],
+    ['fails', true],
+  ])('keeps saying when it is due once "Use mine" %s', async (_, fails) => {
+    await openThenComplete()
+    set('Time', '16:00')
+    await save()
+    await refused()
+    expect(says()).toBe('Tomorrow 16:00, every day')
+
+    const answer = holdAnswer(fails ? () => Promise.reject(new Error('disk full')) : undefined)
+    await userEvent.click(screen.getByRole('button', { name: 'Use mine' }))
+    await userEvent.type(field('Description'), 'Ferns')
+    await answer()
+    await waitFor(() => expect(screen.queryByText(/^Not saved/)).toBeNull())
+    expect(says()).toBe('Tomorrow 16:00, every day')
+  })
+})
+
 it('closes on a double click on Save, also when a repeat starts later than asked', async () => {
   const { id, release } = await openWithSlowWrite('Send invoice 2030-01-07 every mon') // a Monday
   await userEvent.click(await screen.findByRole('button', { name: 'Later (1)' }))

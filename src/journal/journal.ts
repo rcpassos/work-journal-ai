@@ -38,11 +38,12 @@ export type TaskChange = Omit<Task, 'id' | 'anchor' | 'lastDone'>
  * What came of changing a task: the changed fields as they are now stored, where
  * a repeat may be due later than asked for. It is refused when the task is no
  * longer to do, or with what is stored where that is newer than what was being
- * changed.
+ * changed. Either way it says where the task now stands, which something else
+ * may have changed.
  */
 export type EditOutcome =
-  | { saved: Partial<TaskChange> }
-  | { newer: Partial<Task> }
+  | { saved: Partial<TaskChange>; standing: Standing }
+  | { newer: Partial<TaskChange>; standing: Standing }
   | 'completed'
   | 'deleted'
 
@@ -286,7 +287,7 @@ export function createJournal(database: Database, now: () => Date = () => new Da
         const after = { ...before, ...change }
 
         const since = changes(from, before)
-        const newer: Partial<Task> = Object.fromEntries(
+        const newer: Partial<TaskChange> = Object.fromEntries(
           Object.entries(changes(after, before)).filter(([field]) => field in since),
         )
         // They share a line, and new words beside an older project, or none, can
@@ -294,10 +295,8 @@ export function createJournal(database: Database, now: () => Date = () => new Da
         if (splitProject(joinProject(after)).text !== after.text) {
           Object.assign(newer, { text: before.text, project: before.project })
         }
-        if ('schedule' in newer) {
-          Object.assign(newer, { anchor: before.anchor, lastDone: before.lastDone })
-        }
-        if (Object.keys(newer).length > 0) return { newer }
+        const standing = { schedule: before.schedule, anchor: before.anchor, lastDone: before.lastDone }
+        if (Object.keys(newer).length > 0) return { newer, standing }
 
         const statements: Statement[] = [
           {
@@ -310,9 +309,10 @@ export function createJournal(database: Database, now: () => Date = () => new Da
           const { schedule, anchor } = opening(before, after.schedule)
           statements.push(...reschedule(id, schedule, anchor))
           saved.schedule = schedule
+          Object.assign(standing, { schedule, anchor })
         }
         await database.write(statements)
-        return { saved }
+        return { saved, standing }
       },
     ),
 
