@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { parseEntry, parseTask } from './entry'
-import { createJournal, remindersFor, type Database, type Journal, type Task } from './journal'
+import { createJournal, remindersFor, type Database, type Journal, type Task, type TaskChange } from './journal'
 import { logAsMarkdown, standupAsMarkdown } from './markdown'
 import { openTestDatabase } from './testing/database'
 
@@ -16,8 +16,9 @@ beforeEach(() => {
 
 const at = (day: number, hour: number, minute = 0) => new Date(2026, 11, day, hour, minute)
 const add = (line: string, day = '2026-12-28') => journal.add(parseEntry(line, now)!, day)
-const edit = (id: string, line: string, details: string | null = null) =>
-  journal.editTask(id, { ...parseTask(line, now)!, details })
+const edit = async (id: string, line: string, details: string | null = null) =>
+  journal.editTask(id, { ...parseTask(line, now)!, details }, await task(id))
+const task = async (id: string) => (await journal.tasks()).find((one) => one.id === id)!
 const when = ({ schedule }: Task) => schedule && [schedule.date, schedule.time].filter(Boolean).join(' ')
 const complete = async (id: string) => {
   const { schedule } = (await journal.tasks()).find((task) => task.id === id)!
@@ -187,6 +188,86 @@ describe('tasks', () => {
     expect(await journal.search('vat number')).toMatchObject([{ text: 'Send invoice' }])
   })
 
+  describe('changed from an older version of it', () => {
+    const DUE = { date: '2026-12-30', time: null, repeat: null }
+
+    it.each<[string, Partial<TaskChange>, Partial<TaskChange>]>([
+      ['words', { text: 'Send both invoices' }, { project: 'globex', details: 'New.', schedule: DUE }],
+      ['project', { project: null }, { text: 'Send both invoices', details: null, schedule: DUE }],
+      ['description', { details: null }, { text: 'Send both invoices', project: null, schedule: null }],
+      ['date', { schedule: null }, { text: 'Send both invoices', project: 'globex', details: 'New.' }],
+    ])('takes a change of its %s and keeps every other field as stored', async (_, change, since) => {
+      const id = await add('[] Send invoice #acme today 15:00')
+      await edit(id, 'Send invoice #acme today 15:00', 'Old.')
+      const from = await task(id)
+      await journal.editTask(id, since, from)
+      expect(await journal.editTask(id, change, from)).toBe('saved')
+      expect(await task(id)).toMatchObject({ ...since, ...change })
+    })
+
+    it.each<[string, Partial<TaskChange>, Partial<TaskChange>]>([
+      ['words', { text: 'Send both invoices' }, { text: 'Send no invoice' }],
+      ['project', { project: null }, { project: 'globex' }],
+      ['description', { details: null }, { details: 'New.' }],
+      ['date', { schedule: null }, { schedule: DUE }],
+    ])('changes nothing when its %s was changed since, and says to what', async (_, change, since) => {
+      const id = await add('[] Send invoice #acme today 15:00')
+      await edit(id, 'Send invoice #acme today 15:00', 'Old.')
+      const from = await task(id)
+      await journal.editTask(id, since, from)
+      const before = await stored()
+      expect(await journal.editTask(id, { ...change }, from)).toEqual(
+        'schedule' in since ? { ...since, anchor: null, lastDone: null } : since,
+      )
+      expect(await stored()).toEqual(before)
+    })
+
+    it('takes a value that is stored already', async () => {
+      const id = await add('[] Send invoice')
+      const from = await task(id)
+      await journal.editTask(id, { details: 'Ask Rui.' }, from)
+      expect(await journal.editTask(id, { details: 'Ask Rui.', project: 'acme' }, from)).toBe('saved')
+      expect(await task(id)).toMatchObject({ details: 'Ask Rui.', project: 'acme' })
+    })
+
+    it('does not read a project into newer words when theirs is taken away', async () => {
+      const id = await add('[] Fix login #acme')
+      const from = await task(id)
+      await journal.editTask(id, { text: '#42 Fix login' }, from)
+      const newer = { text: '#42 Fix login', project: 'acme' }
+      expect(await journal.editTask(id, { project: null }, from)).toEqual(newer)
+      expect(await task(id)).toMatchObject(newer)
+      expect(await journal.editTask(id, { text: 'Fix login', project: null }, { ...from, ...newer })).toBe('saved')
+      expect(await task(id)).toMatchObject({ text: 'Fix login', project: null })
+    })
+
+    it.each<[string, (id: string) => Promise<unknown>]>([
+      ['deleted', (id) => journal.remove('task', id)],
+      ['completed', complete],
+    ])('changes nothing once it is %s, and says so', async (outcome, change) => {
+      const id = await add('[] Send invoice')
+      const from = await task(id)
+      await change(id)
+      const before = await stored()
+      expect(await journal.editTask(id, { details: 'Ask Rui.' }, from)).toBe(outcome)
+      expect(await stored()).toEqual(before)
+    })
+
+    it('keeps the day a series is counted from, its open time round and what was done', async () => {
+      const id = await add('[] Rent 2027-01-31 every month')
+      const from = await task(id)
+      now = new Date(2027, 0, 31, 9)
+      await complete(id)
+      const { tasks, ...rest } = await stored()
+      expect(await journal.editTask(id, { project: 'home', details: 'By transfer.' }, from)).toBe('saved')
+      expect(await stored()).toEqual({
+        tasks: [{ ...tasks[0], description: 'Rent #home', details: 'By transfer.' }],
+        ...rest,
+      })
+      expect(when(await task(id))).toBe('2027-02-28')
+    })
+  })
+
   it('ignores a reminder answered after the task moved on', async () => {
     const id = await add('[] Call Ana today 15:00')
     await edit(id, 'Call Ana tomorrow 15:00')
@@ -221,11 +302,12 @@ describe('tasks', () => {
   it('puts a task off by what is stored, and the day it is, once its turn comes', async () => {
     const sent = await add('[] Send invoice')
     const called = await add('[] Call Ana today 15:00')
+    const [before, other] = [await task(sent), await task(called)]
     now = at(28, 23, 59)
     const changes = [
-      edit(sent, 'Send invoice 2026-12-31'),
+      journal.editTask(sent, { ...before, ...parseTask('Send invoice 2026-12-31', now)! }, before),
       journal.postpone(sent),
-      edit(called, 'Call Ana and Rui today 16:00'),
+      journal.editTask(called, { ...other, ...parseTask('Call Ana and Rui today 16:00', now)! }, other),
       journal.postpone(called),
     ]
     now = at(29, 0, 1)
@@ -248,9 +330,11 @@ describe('a task whose words start with an issue number', () => {
     const [task] = await journal.tasks()
     expect(task).toMatchObject(kept)
 
-    await journal.editTask(id, { ...task, details: 'Ask Rui.' })
+    await journal.editTask(id, { ...task, details: 'Ask Rui.' }, task)
     expect(await journal.tasks()).toMatchObject([{ ...kept, details: 'Ask Rui.' }])
-    await journal.editTask(id, { ...task, schedule: { date: '2026-12-29', time: null, repeat: null } })
+    const [described] = await journal.tasks()
+    const schedule = { date: '2026-12-29', time: null, repeat: null }
+    await journal.editTask(id, { ...described, schedule }, described)
     expect(await journal.tasks()).toMatchObject([{ ...kept, schedule: { date: '2026-12-29' } }])
 
     await complete(id)
@@ -286,7 +370,7 @@ it.each([
   ])
   const [task] = await journal.tasks()
   expect(task).toMatchObject({ text, project })
-  await journal.editTask('earlier', { ...task, details: 'Ask Rui.' })
+  await journal.editTask('earlier', { ...task, details: 'Ask Rui.' }, task)
   expect(await journal.tasks()).toMatchObject([{ text, project, details: 'Ask Rui.' }])
 })
 
