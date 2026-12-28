@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { ChevronLeft, ChevronRight, Search } from 'lucide-react'
 import type { Desktop, Message } from './desktop'
 import { EntryLine, type EntryLineHandle } from './EntryLine'
@@ -301,16 +302,38 @@ export default function App({ journal, desktop }: { journal: Journal; desktop: D
   // Whatever was just added is never out of sight.
   const laterOpen = showLater || later.some((task) => task.id === added)
   // Nor is a task being edited, which would lose what is typed.
-  const laterShown = later.filter((task) => laterOpen || held.some(({ id }) => id === task.id))
+  const isHeld = (task: Task) => held.some(({ id }) => id === task.id)
+  const laterShown = later.filter((task) => laterOpen || isHeld(task))
   const searching = term.trim() !== ''
+  const onToday = !searching && day === today
+  const matches = (task: Task) => searchable(task).includes(term.trim().toLowerCase())
+  // One being edited is found by what is stored since, as well as by what it was.
+  const matching = tasks.filter((task) => [task, ...read.filter(({ id }) => id === task.id)].some(matches))
+  const listed = searching ? matching : onToday ? due : []
+  // What is typed about a task stays in its row, which is hidden, not removed,
+  // while a search or another day is on screen.
+  const editedAway = onToday ? [] : tasks.filter((task) => isHeld(task) && !listed.includes(task))
   const projects = loaded?.projects ?? []
   // Leaving a note's line saves it, and what it was left for may hide it.
   const unsaved = edits.find(({ item, saving }) => !saving && (searching || item.day !== day))
+
+  /** Goes back to a task being edited, wherever it is in the list. */
+  function showEdited({ id }: Task) {
+    // Its editor has to be in sight before it can take the focus.
+    flushSync(() => {
+      setTerm('')
+      setDay(today)
+    })
+    const form = document.getElementById(id)?.querySelector('form')
+    form?.querySelector('input')?.focus()
+    form?.scrollIntoView({ block: 'nearest' })
+  }
 
   const taskRow = (task: Task) => (
     <TaskRow
       key={task.id}
       task={task}
+      hidden={editedAway.includes(task)}
       today={today}
       projects={projects}
       added={task.id === added}
@@ -419,25 +442,14 @@ export default function App({ journal, desktop }: { journal: Journal; desktop: D
       </header>
 
       <main className="flex-1 space-y-5 overflow-y-auto px-5 py-2">
-        {searching ? (
-          <Results
-            items={found}
-            tasks={tasks.filter((task) => searchable(task).includes(term.trim().toLowerCase()))}
-            today={today}
-            taskRow={taskRow}
-            onOpen={(opened) => {
-              setTerm('')
-              setDay(opened)
-            }}
-          />
-        ) : (
-          <>
-            {day === today && (
-              <Section
-                title="To do"
-                empty={loaded && 'Nothing to do.'}
-                more={
-                  later.length > 0 && [
+        {(onToday || listed.length + editedAway.length > 0) && (
+          <Section
+            title="To do"
+            hidden={!onToday && listed.length === 0}
+            empty={loaded && 'Nothing to do.'}
+            more={[
+              ...(onToday && later.length > 0
+                ? [
                     <li key="later" className="mt-5 mb-1">
                       <button
                         className="flex items-center gap-1 rounded text-xs font-semibold text-soft hover:text-ink"
@@ -453,16 +465,28 @@ export default function App({ journal, desktop }: { journal: Journal; desktop: D
                     </li>,
                     ...laterShown.map(taskRow),
                   ]
-                }
-              >
-                {due.map(taskRow)}
-              </Section>
-            )}
-            <Section title="Done" empty={loaded?.day === day && 'Nothing logged on this day.'}>
-              {log && log.map(logRow)}
-            </Section>
-          </>
+                : []),
+              ...editedAway.map(taskRow),
+            ]}
+          >
+            {listed.map(taskRow)}
+          </Section>
         )}
+        {searching ? (
+          <Found
+            items={found}
+            today={today}
+            onOpen={(opened) => {
+              setTerm('')
+              setDay(opened)
+            }}
+          />
+        ) : (
+          <Section title="Done" empty={loaded?.day === day && 'Nothing logged on this day.'}>
+            {log && log.map(logRow)}
+          </Section>
+        )}
+        {searching && listed.length + found.length === 0 && <p className="text-soft">Nothing found.</p>}
       </main>
 
       <footer className="flex flex-wrap items-center gap-x-1 gap-y-1 border-t border-line px-5 py-2 text-xs text-soft">
@@ -474,6 +498,12 @@ export default function App({ journal, desktop }: { journal: Journal; desktop: D
         <span role="status" className="ml-auto">
           {updating} {message || (remindersOff && 'Reminders are off in System Settings › Notifications.')}
         </span>
+        {editedAway.length > 0 && (
+          <span role="alert">
+            A task is still being edited.
+            <CopyButton onClick={() => showEdited(editedAway[0])}>Show</CopyButton>
+          </span>
+        )}
         {unsaved && (
           <span role="alert" className="text-danger">
             A note is not saved.
@@ -521,21 +551,23 @@ function searchable({ text, project, details }: Task): string {
 
 function Section({
   title,
+  hidden,
   empty,
   more,
   children,
 }: {
   title: string
+  hidden?: boolean
   empty: React.ReactNode
   /** Rows under a heading of their own. */
-  more?: React.ReactNode[] | false
+  more?: React.ReactNode[]
   children: React.ReactNode[] | false
 }) {
   // One list: a row that moves between the two, as when the day turns, is still
   // the same row to React, and keeps what is being typed in it.
   const rows = [...(children || []), ...(more || [])]
   return (
-    <section>
+    <section hidden={hidden}>
       <h2 className="text-xs font-semibold text-soft">{title}</h2>
       {(!children || children.length === 0) && <p className="py-1.5 text-soft">{empty}</p>}
       {rows.length > 0 && <ul className="mt-1">{rows}</ul>}
@@ -543,42 +575,34 @@ function Section({
   )
 }
 
-function Results({
+/** What a search finds in the log, on every day. */
+function Found({
   items,
-  tasks,
   today,
-  taskRow,
   onOpen,
 }: {
   items: LogItem[]
-  tasks: Task[]
   today: string
-  taskRow: (task: Task) => React.ReactNode
   onOpen: (day: string) => void
 }) {
-  if (items.length + tasks.length === 0) return <p className="text-soft">Nothing found.</p>
+  if (items.length === 0) return null
   return (
-    <>
-      {tasks.length > 0 && <Section title="To do" empty={null}>{tasks.map(taskRow)}</Section>}
-      {items.length > 0 && (
-        <Section title="Done" empty={null}>
-          {items.map((item) => (
-            <li key={item.occurrence ?? item.id}>
-              <button
-                className="flex w-full gap-3 rounded-md px-2 py-1.5 text-left hover:bg-raised"
-                onClick={() => onOpen(item.day)}
-              >
-                <span className="w-24 shrink-0 text-soft">{nameDay(item.day, today)}</span>
-                <span className="min-w-0 break-words">
-                  {item.text}
-                  {item.project && <span className="text-amber-ink"> #{item.project}</span>}
-                </span>
-              </button>
-            </li>
-          ))}
-        </Section>
-      )}
-    </>
+    <Section title="Done" empty={null}>
+      {items.map((item) => (
+        <li key={item.occurrence ?? item.id}>
+          <button
+            className="flex w-full gap-3 rounded-md px-2 py-1.5 text-left hover:bg-raised"
+            onClick={() => onOpen(item.day)}
+          >
+            <span className="w-24 shrink-0 text-soft">{nameDay(item.day, today)}</span>
+            <span className="min-w-0 break-words">
+              {item.text}
+              {item.project && <span className="text-amber-ink"> #{item.project}</span>}
+            </span>
+          </button>
+        </li>
+      ))}
+    </Section>
   )
 }
 
