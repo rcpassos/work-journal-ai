@@ -942,8 +942,10 @@ function holdRefreshes() {
   }
   return held
 }
-const failRefreshes = () => vi.spyOn(journal, 'tasks').mockRejectedValue(new Error('disk busy'))
+const failRefreshes = (read: 'tasks' | 'log' | 'projects' = 'tasks') =>
+  vi.spyOn(journal, read).mockRejectedValue(new Error('disk busy'))
 const cannotRefresh = () => screen.queryByText('Could not refresh the screen: disk busy')
+const refresh = () => userEvent.click(screen.getByRole('button', { name: 'Refresh' }))
 const comeBack = () => act(async () => void window.dispatchEvent(new Event('focus')))
 const leave = () => act(() => void window.dispatchEvent(new Event('blur')))
 
@@ -958,7 +960,6 @@ it('keeps an entry saved when only the refresh after it fails', async () => {
   await userEvent.keyboard('{Enter}')
 
   // Only the read is tried again, as often as it takes.
-  const refresh = () => userEvent.click(screen.getByRole('button', { name: 'Refresh' }))
   await refresh()
   expect(cannotRefresh()).toBeTruthy()
   reads.mockRestore()
@@ -1294,6 +1295,105 @@ it.each<[string, (request: ReturnType<typeof holdReminders>[number]) => Promise<
   await end(held[0])
   expect(remindersOff()).toBeNull()
   expect(remindersFailed()).toBeNull()
+})
+
+it.each(['log', 'projects'] as const)('reminds of what Siri added though the %s cannot be read', async (read) => {
+  open()
+  await waitFor(() => expect(desktop.syncReminders).toHaveBeenCalledTimes(1))
+  const reads = failRefreshes(read)
+  send({ kind: 'add', text: 'Task Phone tomorrow 11:00' })
+  await waitFor(() => expect(desktop.syncReminders).toHaveBeenCalledTimes(2))
+  const saved = await journal.tasks()
+  expect(saved).toHaveLength(1)
+  expect(desktop.syncReminders).toHaveBeenLastCalledWith([
+    { id: saved[0].id, text: 'Phone', date: tomorrow, time: '11:00' },
+  ])
+  await waitFor(() => expect(cannotRefresh()).toBeTruthy())
+
+  // Only the screen was behind.
+  reads.mockRestore()
+  await refresh()
+  expect(await screen.findByText('Phone')).toBeTruthy()
+  expect(cannotRefresh()).toBeNull()
+  expect(desktop.syncReminders).toHaveBeenCalledTimes(2)
+  expect(await journal.tasks()).toEqual(saved)
+})
+
+it.each(['log', 'projects'] as const)('drops the reminder of a completed task though the %s cannot be read', async (read) => {
+  await add(`[] Call Ana ${tomorrow} 15:00`)
+  const held = holdReminders()
+  open()
+  await userEvent.click(await screen.findByRole('button', { name: 'Later (1)' }))
+  failRefreshes(read)
+  await userEvent.click(screen.getByRole('checkbox', { name: 'Complete Call Ana' }))
+  await waitFor(() => expect(held.map(({ texts }) => texts)).toEqual([['Call Ana 15:00'], []]))
+})
+
+it.each(['log', 'projects'] as const)('moves a reminder with its task though the %s cannot be read', async (read) => {
+  await add(`[] Call Ana ${tomorrow} 15:00`)
+  const held = holdReminders()
+  open()
+  await userEvent.click(await screen.findByRole('button', { name: 'Later (1)' }))
+  await userEvent.click(screen.getByRole('button', { name: /^Call Ana/ }))
+  set('Time', '16:00')
+  failRefreshes(read)
+  await save()
+  await waitFor(() => expect(held.map(({ texts }) => texts)).toEqual([['Call Ana 15:00'], ['Call Ana 16:00']]))
+})
+
+it.each(['before', 'after'])('sets no reminders from an older read that lands %s the newest', async (when) => {
+  failRefreshes('projects')
+  const reminders = holdReminders()
+  const reads = holdRefreshes()
+  open()
+  await add(`[] Call Ana ${tomorrow} 15:00`)
+  await comeBack()
+  const [older, newest] = reads
+  for (const read of when === 'before' ? [older, newest] : [newest, older]) await read.land()
+  expect(reminders.map(({ texts }) => texts)).toEqual([['Call Ana 15:00']])
+})
+
+it('leaves the reminders as they are while the tasks cannot be read', async () => {
+  await add(`[] Call Ana ${tomorrow} 15:00`)
+  const held = holdReminders()
+  open()
+  await waitFor(() => expect(held).toHaveLength(1))
+  failRefreshes('projects')
+  const reads = failRefreshes()
+  await add(`[] Pay rent ${tomorrow} 16:00`)
+  await comeBack()
+  expect(cannotRefresh()).toBeTruthy()
+  expect(held).toHaveLength(1)
+
+  reads.mockRestore()
+  await refresh()
+  await waitFor(() => expect(held).toHaveLength(2))
+  expect(held[1].texts).toEqual(['Call Ana 15:00', 'Pay rent 16:00'])
+})
+
+it('keeps trying for reminders macOS did not take though the rest cannot be read', async () => {
+  await add(`[] Call Ana ${tomorrow} 15:00`)
+  failRefreshes('projects')
+  const held = holdReminders()
+  open()
+  await waitFor(() => expect(held).toHaveLength(1))
+  await held[0].answer(false)
+  expect(remindersOff()).toBeTruthy()
+
+  await comeBack()
+  await waitFor(() => expect(held).toHaveLength(2))
+  await held[1].fail()
+  expect(remindersFailed()).toBeTruthy()
+  expect(cannotRefresh()).toBeTruthy()
+
+  await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
+  await waitFor(() => expect(held).toHaveLength(3))
+  await held[2].answer(true)
+  expect(remindersFailed()).toBeNull()
+  expect(remindersOff()).toBeNull()
+  await comeBack()
+  expect(held.map(({ texts }) => texts)).toEqual(Array(3).fill(['Call Ana 15:00']))
+  expect(await journal.tasks()).toHaveLength(1)
 })
 
 it('leaves a task alone when the reminder answered is of its former time', async () => {
