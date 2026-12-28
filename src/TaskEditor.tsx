@@ -15,13 +15,14 @@ export function TaskEditor({
   task,
   projects,
   onSave,
-  onCancel,
+  onClose,
 }: {
   task: Task
   projects: string[]
   /** Takes what was changed, and from what. Answers what came of it, or null when it failed. */
   onSave: (change: Partial<TaskChange>, from: Task) => Promise<EditOutcome | null>
-  onCancel: () => void
+  /** Called once what is typed is saved, or is not to be. */
+  onClose: () => void
 }) {
   const now = new Date()
   const today = dayOf(now)
@@ -71,11 +72,33 @@ export function TaskEditor({
   const due = opening({ ...task, ...newer }, schedule).schedule
   const finish = suggestion(title, projects)
 
-  /** Saves over nothing newer than what was opened, except for what is `seen`. */
-  async function save(seen: Partial<Task> | null) {
+  // A save may take a while, and typing goes on meanwhile.
+  const latest = useRef(typed)
+  useEffect(() => {
+    latest.current = typed
+  })
+  /** What this editor has saved, which is then what its next save starts from. */
+  const saved = useRef<Partial<Task>>({})
+  const lastSave = useRef(Promise.resolve())
+
+  /**
+   * Saves over nothing newer than what was opened or saved here, except for what
+   * is `seen`. One at a time: each starts from what the one before it saved.
+   */
+  function save(seen: Partial<Task> | null) {
     if (said.text === '') return
-    const outcome = await onSave(changes({ ...untouched, ...seen }, typed), { ...task, ...seen })
-    setOutcome(typeof outcome === 'object' && outcome !== null ? { ...seen, ...outcome } : outcome)
+    const known = saved.current
+    lastSave.current = lastSave.current.then(async () => {
+      // What was seen is out of date once a save made since is done.
+      const still = saved.current === known ? seen : null
+      const over = { ...saved.current, ...still }
+      const change = changes({ ...untouched, ...over }, typed)
+      const outcome = await onSave(change, { ...task, ...over })
+      setOutcome(typeof outcome === 'object' && outcome !== null ? { ...still, ...outcome } : outcome)
+      if (outcome !== 'saved') return
+      saved.current = { ...over, ...change }
+      if (Object.keys(changes(typed, latest.current)).length === 0) onClose()
+    })
   }
 
   function changeDate(changed: string) {
@@ -105,7 +128,7 @@ export function TaskEditor({
       className="scroll-mb-5 space-y-2"
       onSubmit={(event) => {
         event.preventDefault()
-        void save(null)
+        save(null)
       }}
       onKeyDown={(event) => {
         if (event.key === 'Enter' && event.metaKey) {
@@ -114,7 +137,7 @@ export function TaskEditor({
         }
         if (event.key === 'Escape') {
           event.preventDefault()
-          onCancel()
+          onClose()
         }
       }}
     >
@@ -265,7 +288,7 @@ export function TaskEditor({
                   disabled={said.text === ''}
                   className="mr-1 rounded border border-line px-2 py-0.5 font-medium hover:border-amber disabled:opacity-50"
                   onClick={() => {
-                    if (form.current!.reportValidity()) void save(newer)
+                    if (form.current!.reportValidity()) save(newer)
                   }}
                 >
                   Use mine
@@ -286,7 +309,7 @@ export function TaskEditor({
           )}
           {finish !== null && ` · ${finish}`}
         </p>
-        <button type="button" className="rounded px-2 py-1 text-soft hover:text-ink" onClick={onCancel}>
+        <button type="button" className="rounded px-2 py-1 text-soft hover:text-ink" onClick={onClose}>
           Cancel
         </button>
         <button

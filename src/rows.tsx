@@ -43,14 +43,9 @@ export function TaskRow({
         <TaskEditor
           task={opened}
           projects={projects}
-          onSave={async (change, from) => {
-            const outcome = await onEdit(change, from)
-            // Stays open when it could not be saved, with everything typed. So does
-            // one opened since, after this one was cancelled.
-            if (outcome === 'saved') setOpened((current) => (current === opened ? null : current))
-            return outcome
-          }}
-          onCancel={() => setOpened(null)}
+          onSave={onEdit}
+          // Not one opened since: a save may end after its editor was cancelled.
+          onClose={() => setOpened((current) => (current === opened ? null : current))}
         />
       </li>
     )

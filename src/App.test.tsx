@@ -1640,24 +1640,29 @@ function holdAnswer(edit = journal.editTask) {
 }
 const cancel = () => userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
 
-it('keeps a newer edit open when the save of a cancelled one is done', async () => {
+/** Opens a journal with one task, whose next change is written once that is called. */
+async function openWithSlowWrite(task = 'Send invoice') {
   const database = openTestDatabase()
   journal = createJournal(database)
-  await add('[] Send invoice')
+  const id = await add(`[] ${task}`)
   open()
-  await screen.findByText('Send invoice')
-  const write = database.write
+  await section('Done').findByText('Nothing logged on this day.')
   let release = () => {}
-  database.write = async (statements) => {
+  const { write } = database
+  vi.spyOn(database, 'write').mockImplementationOnce(async (statements) => {
     await new Promise<void>((resolve) => (release = resolve))
     await write(statements)
-  }
+  })
+  return { id, release: () => act(async () => release()) }
+}
+
+it('keeps a newer edit open when the save of a cancelled one is done', async () => {
+  const { release } = await openWithSlowWrite()
   await describeTask('First')
   await cancel()
   await openTask()
   await userEvent.type(field('Description'), 'Second')
-  database.write = write
-  await act(async () => release())
+  await release()
   await waitFor(async () => expect(await journal.tasks()).toMatchObject([{ details: 'First' }]))
   await comeBack()
   expect(holds('Description')).toBe('Second')
@@ -1670,6 +1675,117 @@ it('keeps a newer edit open when the save of a cancelled one is done', async () 
   await userEvent.click(screen.getByRole('button', { name: 'Use mine' }))
   await closed()
   expect(await journal.tasks()).toMatchObject([{ details: 'Second and third' }])
+})
+
+it('stays open with what is typed after Save, and saves that next', async () => {
+  const { release } = await openWithSlowWrite()
+  await describeTask('First')
+  await userEvent.type(field('Description'), ' and more')
+  const typing = field('Description') as HTMLTextAreaElement
+  typing.setSelectionRange(5, 5)
+  await release()
+  await waitFor(async () => expect(await journal.tasks()).toMatchObject([{ details: 'First' }]))
+  await comeBack()
+  expect(holds('Description')).toBe('First and more')
+  expect(document.activeElement).toBe(typing)
+  expect(typing.selectionStart).toBe(5)
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(await journal.tasks()).toMatchObject([{ details: 'First' }])
+
+  await userEvent.type(field('Task'), ' #acme')
+  await save()
+  await closed()
+  expect(await journal.tasks()).toMatchObject([{ project: 'acme', details: 'First and more' }])
+})
+
+it('empties again what was just saved when it is emptied after Save', async () => {
+  const { release } = await openWithSlowWrite()
+  await describeTask('First')
+  await userEvent.clear(field('Description'))
+  await release()
+  await waitFor(async () => expect(await journal.tasks()).toMatchObject([{ details: 'First' }]))
+  await save()
+  await closed()
+  expect(await journal.tasks()).toMatchObject([{ details: null }])
+})
+
+it.each([
+  ['more is typed', ' and more', 'First and more'],
+  ['it is emptied', null, null],
+])('saves again what is saved a second time before the first is done, once %s', async (_, more, stored) => {
+  const { release } = await openWithSlowWrite()
+  await describeTask('First')
+  if (more === null) await userEvent.clear(field('Description'))
+  else await userEvent.type(field('Description'), more)
+  await save()
+  await release()
+  await closed()
+  expect(await journal.tasks()).toMatchObject([{ details: stored }])
+})
+
+it('asks before a second save replaces what something else stored after the first', async () => {
+  const { id, release } = await openWithSlowWrite()
+  await describeTask('First')
+  await userEvent.type(field('Description'), ' and more')
+  const [task] = await journal.tasks()
+  const change = journal.editTask(id, { details: 'Include reference 313' }, { ...task, details: 'First' })
+  await save()
+  await release()
+  await change
+  expect((await refused()).textContent).toContain('DescriptionInclude reference 313')
+  expect(holds('Description')).toBe('First and more')
+  expect(await journal.tasks()).toMatchObject([{ details: 'Include reference 313' }])
+  await userEvent.click(screen.getByRole('button', { name: 'Use mine' }))
+  await closed()
+  expect(await journal.tasks()).toMatchObject([{ details: 'First and more' }])
+})
+
+it('says what came of the second save when the first is refused', async () => {
+  const id = await add('[] Send invoice')
+  open()
+  await openTask()
+  await changeTask(id, { details: 'Include reference 313' })
+  const answer = holdAnswer()
+  await userEvent.type(field('Description'), 'First')
+  await save()
+  await userEvent.type(field('Description'), ' and more')
+  await changeTask(id, { details: 'Include reference 314' })
+  await save()
+  await answer()
+  await waitFor(() =>
+    expect(screen.getByRole('alert').textContent).toContain('DescriptionInclude reference 314'),
+  )
+  expect(holds('Description')).toBe('First and more')
+  expect(await journal.tasks()).toMatchObject([{ details: 'Include reference 314' }])
+})
+
+it('closes on a double click on Save, also when a repeat starts later than asked', async () => {
+  const { id, release } = await openWithSlowWrite('Send invoice 2030-01-07 every mon') // a Monday
+  await userEvent.click(await screen.findByRole('button', { name: 'Later (1)' }))
+  await openTask(/^Send invoice/)
+  await userEvent.click(screen.getByRole('button', { name: 'Thursday' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Monday' }))
+  await save()
+  await save()
+  await release()
+  await closed()
+  await waitFor(() => expect(screen.getByText('Thu 10 Jan 2030, every thu')).toBeTruthy())
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(await journal.tasks()).toMatchObject([{ id, schedule: { date: '2030-01-10' } }])
+})
+
+it.each([
+  ['Cancel', () => cancel()],
+  ['Escape', () => userEvent.keyboard('{Escape}')],
+])('closes on %s while it is being saved', async (_, leaveIt) => {
+  const { release } = await openWithSlowWrite()
+  await describeTask('First')
+  await userEvent.type(field('Description'), ' and more')
+  await leaveIt()
+  expect(screen.queryByRole('form')).toBeNull()
+  await release()
+  expect(await screen.findByText('First')).toBeTruthy()
+  expect(await journal.tasks()).toMatchObject([{ details: 'First' }])
 })
 
 it.each<[string, (id: string) => Promise<unknown>, Journal['editTask']?]>([

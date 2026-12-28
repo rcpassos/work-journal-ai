@@ -5,6 +5,7 @@ What changed in each released version, newest first. Every `vX.Y.Z` section here
 ## Unreleased
 
 - Cancelling an edit of a task while it is still being saved, and opening the task again, no longer closes the second edit and loses what was typed in it.
+- What you type about a task after pressing Save, while it is still being saved, is no longer lost: the editor stays open with it, and the next Save stores it.
 - A task being edited when the day turns moves to To do with what you typed, and with the choice between that and what is stored when there is one. It used to close.
 - A task being edited under Later stays on screen when Later is closed.
 
