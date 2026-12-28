@@ -1,0 +1,45 @@
+name: rust
+
+# Apart from ci.yml so that it runs only when it can fail: it needs a macOS
+# machine, which GitHub can take a quarter of an hour to find, or never find.
+# The tests read nothing outside src-tauri.
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'src-tauri/**'
+      - .github/workflows/rust.yml
+  pull_request:
+    paths:
+      - 'src-tauri/**'
+      - .github/workflows/rust.yml
+
+# A newer push to the same branch makes the in-flight run irrelevant.
+concurrency:
+  group: rust-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust:
+    runs-on: macos-latest
+    permissions:
+      contents: read
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: './src-tauri -> target'
+
+      - name: Test
+        run: cargo test --manifest-path src-tauri/Cargo.toml
+
+      - name: Clippy
+        run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings

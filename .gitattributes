@@ -1,2 +1,5 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+
+# Every change adds a line under Unreleased, so keep the lines of both sides.
+CHANGELOG.md merge=union
