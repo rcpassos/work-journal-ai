@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { ChevronLeft, ChevronRight, Search } from 'lucide-react'
 import type { Desktop, Message } from './desktop'
 import { EntryLine, type EntryLineHandle } from './EntryLine'
@@ -305,7 +306,9 @@ export default function App({ journal, desktop }: { journal: Journal; desktop: D
   const laterShown = later.filter((task) => laterOpen || isHeld(task))
   const searching = term.trim() !== ''
   const onToday = !searching && day === today
-  const matching = tasks.filter((task) => searchable(task).includes(term.trim().toLowerCase()))
+  const matches = (task: Task) => searchable(task).includes(term.trim().toLowerCase())
+  // One being edited is found by what is stored since, as well as by what it was.
+  const matching = tasks.filter((task) => [task, ...read.filter(({ id }) => id === task.id)].some(matches))
   const listed = searching ? matching : onToday ? due : []
   // What is typed about a task stays in its row, which is hidden, not removed,
   // while a search or another day is on screen.
@@ -313,6 +316,18 @@ export default function App({ journal, desktop }: { journal: Journal; desktop: D
   const projects = loaded?.projects ?? []
   // Leaving a note's line saves it, and what it was left for may hide it.
   const unsaved = edits.find(({ item, saving }) => !saving && (searching || item.day !== day))
+
+  /** Goes back to a task being edited, wherever it is in the list. */
+  function showEdited({ id }: Task) {
+    // Its editor has to be in sight before it can take the focus.
+    flushSync(() => {
+      setTerm('')
+      setDay(today)
+    })
+    const form = document.getElementById(id)?.querySelector('form')
+    form?.querySelector('input')?.focus()
+    form?.scrollIntoView({ block: 'nearest' })
+  }
 
   const taskRow = (task: Task) => (
     <TaskRow
@@ -486,14 +501,7 @@ export default function App({ journal, desktop }: { journal: Journal; desktop: D
         {editedAway.length > 0 && (
           <span role="alert">
             A task is still being edited.
-            <CopyButton
-              onClick={() => {
-                setTerm('')
-                setDay(today)
-              }}
-            >
-              Show
-            </CopyButton>
+            <CopyButton onClick={() => showEdited(editedAway[0])}>Show</CopyButton>
           </span>
         )}
         {unsaved && (

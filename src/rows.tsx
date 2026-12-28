@@ -42,7 +42,7 @@ export function TaskRow({
 
   if (opened !== null) {
     return (
-      <li hidden={hidden} className="-mx-2 my-1 rounded-md bg-raised p-3">
+      <li id={opened.id} hidden={hidden} className="-mx-2 my-1 rounded-md bg-raised p-3">
         <TaskEditor
           task={opened}
           projects={projects}

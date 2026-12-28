@@ -2289,6 +2289,30 @@ describe('a task being edited while something else is looked at', () => {
     expect(holds('Description')).toBe('Ask Rui.')
   })
 
+  it('is scrolled to and has the focus when Show brings it back', async () => {
+    await openAndType()
+    await userEvent.type(search(), 'ana')
+    const scrolled = vi.spyOn(Element.prototype, 'scrollIntoView')
+    await show()
+    expect(document.activeElement).toBe(field('Task'))
+    expect(scrolled.mock.contexts).toContain(editor())
+  })
+
+  it('is found by what is stored since as well as by what it was', async () => {
+    const id = await add('[] Send invoice')
+    open()
+    await openTask()
+    await userEvent.type(field('Description'), 'Ask Rui.')
+    await changeTask(id, { text: 'Pay Ana' })
+    await comeBack()
+    for (const term of ['pay', 'invoice']) {
+      await userEvent.clear(search())
+      await userEvent.type(search(), term)
+      expect(editor()).toBeTruthy()
+      expect(holds('Description')).toBe('Ask Rui.')
+    }
+  })
+
   it('closes out of sight once its save is done', async () => {
     const { release } = await openWithSlowWrite()
     await describeTask('First')
