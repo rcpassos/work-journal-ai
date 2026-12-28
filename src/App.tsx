@@ -294,6 +294,12 @@ export default function App({ journal, desktop }: { journal: Journal; desktop: D
       onRemove={() => run(() => journal.remove('task', task.id))}
     />
   )
+  const makeTask = (id: string, typed?: Entry) =>
+    run(async () => {
+      if (!(await journal.makeTask(id, typed))) return
+      setAdded(id)
+      setMessage('Now a task.')
+    })
   const logRow = (item: LogItem) => (
     <LogRow
       key={item.occurrence ?? item.id}
@@ -301,13 +307,9 @@ export default function App({ journal, desktop }: { journal: Journal; desktop: D
       projects={projects}
       added={item.id === added}
       onUndo={() => run(() => journal.undo(item))}
+      onMakeTask={() => makeTask(item.id)}
       onEdit={(entry) =>
-        run(async () => {
-          if (entry.kind === 'note') return journal.editNote(item.id, entry)
-          await journal.makeTask(item.id, entry)
-          setAdded(item.id)
-          setMessage('Now a task.')
-        })
+        entry.kind === 'task' ? makeTask(item.id, entry) : run(() => journal.editNote(item.id, entry))
       }
       onRemove={() => run(() => journal.remove(item.kind, item.id))}
     />

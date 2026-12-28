@@ -1,5 +1,5 @@
 import { dayOf, shiftDay, startOf, timeOf } from './days'
-import { joinProject, splitProject, type Entry } from './entry'
+import { joinProject, parseTask, splitProject, type Entry } from './entry'
 import {
   canWait,
   firstSlot,
@@ -195,14 +195,25 @@ export function createJournal(database: Database, now: () => Date = () => new Da
       return id
     }),
 
-    /** Takes a note out of the log and puts it to do, under the same id. */
-    makeTask: inTurn(async (id: string, entry: Entry): Promise<void> => {
-      const notes = await database.select('SELECT id FROM notes WHERE id = ?', [id])
-      if (notes.length === 0) return
+    /**
+     * Takes a note out of the log and puts it to do, under the same id. Unless
+     * something else was typed, the task is made from the stored note: the row
+     * that asks may be older. Answers whether it became one.
+     */
+    makeTask: inTurn(async (id: string, typed?: Entry): Promise<boolean> => {
+      const [note] = await database.select<{ text: string; project: string | null; at: string }>(
+        'SELECT body AS text, project, captured_at AS at FROM notes WHERE id = ?',
+        [id],
+      )
+      if (note === undefined) return false
+      // "Tomorrow" is counted from when it was written.
+      const entry = typed ?? parseTask(joinProject(note), new Date(note.at))
+      if (entry === null) return false
       await database.write([
         { sql: 'DELETE FROM notes WHERE id = ?', params: [id] },
         ...insertTask(id, entry),
       ])
+      return true
     }),
 
     editNote: inTurn(async (id: string, { text, project }: Entry): Promise<void> => {
