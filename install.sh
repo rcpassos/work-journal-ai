@@ -8,9 +8,16 @@ set -euo pipefail
 
 applications="/Applications"
 app="$applications/Work Journal.app"
-# The version to go back to, kept until a new one has opened. It has no .app at
-# the end so that macOS does not take it for a second copy.
+# What a new version replaces is kept beside it until a new one has opened. When
+# an earlier run left a version here, the next one goes to .previous.newer, and so
+# on. None ends in .app, so that macOS does not take it for a second copy.
 previous="$app.previous"
+# A version that did not open, kept as well because it may have been opened since.
+unopened="$app.unopened"
+# Marks the installed version as one that did not open. It is a second name for
+# that version's Info.plist, so it never speaks for a version that took its place.
+# Without it, nobody knows, and the installed version is the one to go back to.
+mark="$applications/.work-journal.unopened"
 latest="https://github.com/rcpassos/work-journal-ai/releases/latest/download/latest.json"
 
 fail() {
@@ -18,17 +25,32 @@ fail() {
   exit 1
 }
 
-# Runs however the installer ends. If the app is missing and the previous one is
-# there, the new one never took its place.
+# Sets kept to the version to go back to, or to nothing: the newest one that was
+# moved aside, and one that did not open only when there is no other.
+find_kept() {
+  kept=""
+  for copy in "$unopened" "$previous" "$previous".newer*; do
+    [ ! -e "$copy" ] || kept="$copy"
+  done
+}
+
+# Runs however the installer ends. If the app is missing and a version is kept,
+# the new one never took its place. What is in the staging folder is lost here.
 finish() {
   trap '' HUP INT TERM
-  if [ -e "$previous" ] && [ ! -e "$app" ]; then
-    if mv "$previous" "$app"; then
+  find_kept
+  if [ -n "$kept" ] && [ ! -e "$app" ]; then
+    if mv "$kept" "$app"; then
       echo "The version you had is back at $app." >&2
     else
       echo "The version you had could not be put back, but it is safe. To restore it, run:" >&2
-      echo "  mv \"$previous\" \"$app\"" >&2
+      echo "  mv \"$kept\" \"$app\"" >&2
     fi
+  fi
+  if [ -e "$app" ]; then
+    for copy in "$unopened" "$previous" "$previous".newer*; do
+      [ ! -e "$copy" ] || echo "Another version is still at $copy." >&2
+    done
   fi
   rm -rf "$staging"
 }
@@ -60,20 +82,35 @@ main() {
   done
 
   if [ -e "$app" ]; then
-    # With a version already kept, the app beside it was never seen to open.
-    aside="$previous"
-    [ ! -e "$previous" ] || aside="$staging/unopened"
+    find_kept
+    case "$kept" in
+      "$previous"*)
+        aside="$kept.newer"
+        if [ "$mark" -ef "$app/Contents/Info.plist" ]; then
+          aside="$unopened"
+          # Only the last one that did not open is kept, or they would pile up.
+          [ ! -e "$unopened" ] || mv "$unopened" "$staging/replaced" ||
+            fail "could not move $unopened out of the way."
+        fi
+        ;;
+      *) aside="$previous" ;;
+    esac
     mv "$app" "$aside" || fail "could not move $app out of the way."
   fi
   mv "$new" "$app" || fail "could not move the new version to $app."
 
   if ! open "$app"; then
-    [ ! -e "$previous" ] || echo "The version you had is still at $previous." >&2
+    ln -f "$app/Contents/Info.plist" "$mark" || true
     echo "Work Journal was installed at $app, but it did not open." >&2
     exit 1
   fi
-  # Deleted with the staging folder, so that what is at $previous is always whole.
-  [ ! -e "$previous" ] || mv "$previous" "$staging/previous"
+  rm -f "$mark" || true
+  # Deleted with the staging folder, so that what is kept is always whole. The
+  # newest goes first, so that an interruption never leaves a gap below it.
+  while find_kept && [ -n "$kept" ]; do
+    mv "$kept" "$staging" ||
+      { echo "Work Journal was installed and opened, but an older version could not be removed." >&2; exit 1; }
+  done
 }
 
 main

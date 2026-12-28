@@ -26,6 +26,7 @@ What changed in each released version, newest first. Every `vX.Y.Z` section here
 - Reminders are set as soon as you come back to the window after allowing them in System Settings.
 - Checking for updates and downloading one no longer wait for ever when the connection stalls. The window says so, and the installed version stays as it was.
 - The button to update stays after a failed update, to try again. "Updating…" stays on screen until it is over, though the window is left meanwhile.
+- When the install command fails twice in a row, the version put back is the last one that worked, not an older one.
 
 ## 0.23.1 — 2026-12-27
 
