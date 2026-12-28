@@ -1,6 +1,7 @@
 import { dayOf, shiftDay, startOf, timeOf } from './days'
 import { joinProject, splitProject, type Entry } from './entry'
 import {
+  canWait,
   firstSlot,
   hasPassed,
   opening,
@@ -230,6 +231,19 @@ export function createJournal(database: Database, now: () => Date = () => new Da
       }
 
       await database.write(statements)
+    }),
+
+    /**
+     * Puts a task off to tomorrow, if it can still wait: the row that asks may
+     * be older than what is stored. Only its date changes.
+     */
+    postpone: inTurn(async (id: string): Promise<void> => {
+      const row = await readTask(id)
+      const today = dayOf(now())
+      if (row === undefined || row.completed_at !== null || !canWait(toTask(row).schedule, today)) return
+      await database.write([
+        { sql: 'UPDATE tasks SET scheduled_date = ? WHERE id = ?', params: [shiftDay(today, 1), id] },
+      ])
     }),
 
     /**
