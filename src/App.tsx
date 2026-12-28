@@ -3,7 +3,7 @@ import { ChevronLeft, ChevronRight, Search } from 'lucide-react'
 import type { Desktop, Message } from './desktop'
 import { EntryLine, type EntryLineHandle } from './EntryLine'
 import { dayOf, formatDay, monthOf, nameDay, shiftDay, weekOf } from './journal/days'
-import { parseEntry, type Entry } from './journal/entry'
+import type { Entry } from './journal/entry'
 import { remindersFor, type Journal, type LogItem, type Task } from './journal/journal'
 import { logAsMarkdown, standupAsMarkdown } from './journal/markdown'
 import { LogRow, TaskRow } from './rows'
@@ -192,12 +192,16 @@ export default function App({ journal, desktop }: { journal: Journal; desktop: D
     clearTimeout(goingBack.current)
   }
 
-  async function add(entry: Entry, spoken: boolean): Promise<boolean> {
+  async function add(entry: Entry, spokenAt: Date | null): Promise<boolean> {
     const saved = await run(async () => {
-      setAdded(await journal.add(entry, spoken ? today : day))
-      if (spoken) setDay(today)
+      // What was said belongs to the day it was said on, whichever is on screen.
+      const on = spokenAt === null ? day : dayOf(spokenAt)
+      setAdded(await journal.add(entry, on))
+      if (spokenAt !== null) setDay(on)
     })
-    if (saved && spoken && goBack.current) {
+    // The window is needed to try again.
+    if (!saved) stay()
+    else if (spokenAt !== null && goBack.current) {
       goingBack.current = setTimeout(() => void desktop.hideWindow(), SPOKEN_STAYS_MS)
     }
     return saved
@@ -212,13 +216,11 @@ export default function App({ journal, desktop }: { journal: Journal; desktop: D
         setDay(today)
         line.current?.listen()
         break
-      case 'add': {
-        const entry = parseEntry(received.text, new Date(), { spoken: true })
+      case 'add':
         goBack.current = true
         setTerm('')
-        if (entry !== null) void add(entry, true)
+        line.current?.add(received.text)
         break
-      }
       case 'complete':
         void run(() => journal.complete(received.id, received.date, received.time))
         break

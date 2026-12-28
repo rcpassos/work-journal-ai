@@ -8,6 +8,8 @@ What changed in each released version, newest first. Every `vX.Y.Z` section here
 - What you were typing is no longer lost when you start speaking: it comes back once the spoken entry is saved or cancelled.
 - Typed entries save again after a spoken one is cancelled with Escape.
 - When a spoken entry cannot be saved, its text returns to the line and what you were typing is kept behind it.
+- Saving that text again stores what you said: Tarefa enviar fatura becomes a task, as when it is spoken, and it goes to the day you said it.
+- An entry from a Siri Shortcut that cannot be saved is no longer thrown away: its text goes to the line, or waits behind what you are typing there.
 - When Dictation does not start, the line goes straight back to typing and says so.
 - An entry that was saved no longer comes back to the line when only showing it fails, which invited saving it twice. The window says it could not refresh, and Refresh tries again.
 - Changing days quickly, or adding through Siri while another day is open, always ends with the right day and its latest entries on screen.
