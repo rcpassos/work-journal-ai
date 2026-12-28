@@ -7,6 +7,7 @@ import type { Desktop, Message } from './desktop'
 import { dayOf, shiftDay } from './journal/days'
 import { parseEntry, parseTask } from './journal/entry'
 import { createJournal, type Journal, type TaskChange } from './journal/journal'
+import { formatSchedule } from './journal/schedule'
 import { openTestDatabase } from './journal/testing/database'
 
 const today = dayOf(new Date())
@@ -1815,15 +1816,20 @@ describe('a repeating task given a day that is already done', () => {
   })
 })
 
-describe('a repeating task completed elsewhere while it is being edited', () => {
+describe('a repeating task changed elsewhere while it is being edited', () => {
   const tomorrow = shiftDay(today, 1)
   const says = () => within(screen.getByRole('form')).getByRole('status').textContent
+
+  async function completeOpen(id: string) {
+    const { schedule } = (await journal.tasks()).find((task) => task.id === id)!
+    expect(await journal.complete(id, schedule!.date, schedule!.time)).toBe(true)
+  }
 
   async function openThenComplete() {
     const id = await add('[] Water plants today 14:00 every day')
     open()
     await openTask(/^Water plants/)
-    await journal.complete(id, today, '14:00')
+    await completeOpen(id)
     expect(says()).toBe('Today 14:00, every day')
   }
 
@@ -1840,6 +1846,32 @@ describe('a repeating task completed elsewhere while it is being edited', () => 
     expect(await journal.tasks()).toMatchObject([
       { details: 'Ferns too', schedule: { date: tomorrow, time: '14:00' } },
     ])
+  })
+
+  it.each<[string, string, (id: string) => Promise<unknown>, string]>([
+    ['completed days late', `${shiftDay(today, -3)} every day`, completeOpen, 'Tomorrow, every day'],
+    ['completed in a short month', '2030-01-31 every month', completeOpen, 'Sun 31 Mar 2030, every month'],
+    [
+      'given another day',
+      'today every day',
+      (id) => changeTask(id, { schedule: { date: '2030-01-07', time: null, repeat: null } }),
+      'Mon 7 Jan 2030',
+    ],
+  ])('says when it is due while its description is saved, once %s', async (_, due, meanwhile, expected) => {
+    const id = await add(`[] Water plants ${due}`)
+    const inLater = due.startsWith('2030')
+    if (inLater) await completeOpen(id) // Now due on 28 February.
+    open()
+    if (inLater) await userEvent.click(await screen.findByRole('button', { name: 'Later (1)' }))
+    await openTask(/^Water plants/)
+    await meanwhile(id)
+    const answer = holdAnswer()
+    await userEvent.type(field('Description'), 'Ferns')
+    await save()
+    await userEvent.type(field('Description'), ' too')
+    await answer()
+    await waitFor(() => expect(says()).toBe(expected))
+    expect((await journal.tasks()).map(({ schedule }) => formatSchedule(schedule!, today))).toEqual([expected])
   })
 
   it('says so as well when saving it is refused for a newer description', async () => {
