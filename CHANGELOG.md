@@ -30,6 +30,7 @@ What changed in each released version, newest first. Every `vX.Y.Z` section here
 - Editing a task always shows the day it will be due, also while Tab can finish its project.
 - Reminders follow your tasks even when the log or the list of projects cannot be read.
 - After you cancel a spoken entry with Escape, late words from Dictation no longer replace what you were typing while a key such as Shift is held, and an accent typed right away, such as ã, is kept.
+- When the install command fails twice in a row, the version put back is the last one that worked, not an older one.
 
 ## 0.23.1 — 2026-12-27
 

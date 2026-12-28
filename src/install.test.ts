@@ -25,6 +25,8 @@ let log: string
 
 const app = 'Work Journal.app'
 const previous = 'Work Journal.app.previous'
+const newerPrevious = 'Work Journal.app.previous.newer'
+const unopened = 'Work Journal.app.unopened'
 
 /** The installer, pointed at the throwaway folder. Never returns one that could reach the real one. */
 function installer() {
@@ -36,11 +38,18 @@ function installer() {
   return script
 }
 
-/** Logs the call, then fails if it matches $FAIL. */
+/** Logs the call, then fails if it matches $FAIL. Once done, sends $SIGNAL to the installer if it matches $AFTER. */
 const stub = (name: string, body = '') => {
   writeFileSync(
     path.join(bin, name),
-    `#!/bin/bash\ncall="${name} $*"\necho "$call" >> "$LOG"\n[[ ! "$call" =~ $FAIL ]] || exit 1\n${body}\n`,
+    `#!/bin/bash
+     call="${name} $*"
+     echo "$call" >> "$LOG"
+     [[ ! $call =~ $FAIL ]] || exit 1
+     ${body}
+     status=$?
+     [[ $status != 0 || -z $SIGNAL || ! $call =~ $AFTER ]] || kill -s "$SIGNAL" $PPID
+     exit $status`,
   )
   chmodSync(path.join(bin, name), 0o755)
 }
@@ -69,14 +78,17 @@ const alreadyInstalled = () => writeBundle(applications, 'old')
 
 // The moves, as the stub sees them.
 const aside = /^mv .*\.previous$/
-const unopenedAside = /^mv .*\/unopened$/
+const newerAside = /^mv .*\.previous\.newer$/
+const unopenedAside = /^mv .*\.unopened$/
 const intoPlace = /^mv .*\/\.work-journal.*\.app$/
-const back = /^mv .*\.previous .*\.app$/
-const discard = /^mv .*\.previous .*\/\.work-journal/
+const back = /^mv .*\.previous(\.newer)* .*\.app$/
+const discard = /^mv .*\.previous(\.newer)* .*\/\.work-journal/
+const opening = /^open/
+const either = (...calls: RegExp[]) => new RegExp(calls.map((call) => call.source).join('|'))
 
 type Run = { fail?: RegExp; signal?: string; after?: RegExp; script?: string }
 
-/** `signal` arrives once the move matching `after` is done. */
+/** `signal` arrives once the call matching `after` is done. */
 function install({ fail = /^$/, signal = '', after = aside, script = installer() }: Run = {}) {
   writeFileSync(log, '')
   const { status, stderr } = spawnSync('/bin/bash', [], {
@@ -99,6 +111,15 @@ function install({ fail = /^$/, signal = '', after = aside, script = installer()
 
 const version = (name = app) => readFileSync(path.join(applications, name, 'Contents/MacOS/app'), 'utf8')
 const installed = () => readdirSync(applications)
+/** Every version there, without the installer's hidden files. */
+const versions = () =>
+  Object.fromEntries(
+    installed()
+      .filter((name) => !name.startsWith('.work-journal'))
+      .map((name) => [name, version(name)]),
+  )
+/** Runs the command the installer told the user to run. */
+const follow = (stderr: string) => execFileSync('/bin/bash', ['-c', /^ {2}(mv .*)$/m.exec(stderr)?.[1] ?? 'exit 1'])
 
 beforeAll(() => {
   bin = mkdtempSync(path.join(tmpdir(), 'install-test-bin-'))
@@ -108,11 +129,8 @@ beforeAll(() => {
   stub('osascript')
   stub('open')
   stub('tar', '/usr/bin/tar "$@"')
-  stub(
-    'mv',
-    `/bin/mv "$@" || exit 1
-     [[ -z $SIGNAL || ! $call =~ $AFTER ]] || kill -s "$SIGNAL" $PPID`,
-  )
+  stub('mv', '/bin/mv "$@"')
+  stub('ln', '/bin/ln "$@"')
   stub(
     'curl',
     `while [ $# -gt 0 ]; do
@@ -241,7 +259,7 @@ describe('a replacement that fails', () => {
   })
 
   it('keeps the installed app where it was moved, and says where, when it cannot be put back', () => {
-    const { status, stderr, commands } = install({ fail: new RegExp(`${intoPlace.source}|${back.source}`) })
+    const { status, stderr, commands } = install({ fail: either(intoPlace, back) })
 
     expect(status).toBe(1)
     expect(stderr).toContain(`mv "${applications}/${previous}" "${applications}/${app}"`)
@@ -260,7 +278,7 @@ describe('a replacement that fails', () => {
   })
 
   it('keeps the version it replaced when the new one does not open', () => {
-    const { status, stderr } = install({ fail: /^open/ })
+    const { status, stderr } = install({ fail: opening })
 
     expect(status).toBe(1)
     expect(stderr).toContain(`${applications}/${previous}`)
@@ -290,23 +308,99 @@ describe('after an installer that was killed between the two moves', () => {
   })
 })
 
-describe('after a new version that did not open', () => {
+describe('after a new version that opened, when the one it replaced could not be removed', () => {
   beforeEach(() => {
     alreadyInstalled()
-    install({ fail: /^open/ })
-    expect(version()).toBe('new')
-    expect(version(previous)).toBe('old')
+    expect(install({ fail: discard }).calls).toContain(`open ${applications}/${app}`)
+    // The published installer left the same two, and nothing to say which one opened.
+    expect(installed()).toEqual([app, previous])
+    expect(versions()).toEqual({ [app]: 'new', [previous]: 'old' })
     publish({}, 'newer')
   })
 
-  it('still keeps the original when the next one does not open either', () => {
-    const { status, stderr } = install({ fail: /^open/ })
+  it('puts back the one that opened when the next one cannot take its place', () => {
+    const { status, stderr, commands } = install({ fail: intoPlace })
+
+    expect(status).toBe(1)
+    expect(stderr).toContain(`is back at ${applications}/${app}`)
+    expect(versions()).toEqual({ [app]: 'new', [previous]: 'old' })
+    expect(commands).not.toContain('open')
+  })
+
+  it('leaves both alone when the one that opened cannot be moved aside', () => {
+    expect(install({ fail: newerAside }).status).toBe(1)
+    expect(versions()).toEqual({ [app]: 'new', [previous]: 'old' })
+  })
+
+  it('keeps the one that opened, with the command to restore it, when it cannot be put back', () => {
+    const { status, stderr } = install({ fail: either(intoPlace, back) })
+
+    expect(status).toBe(1)
+    expect(versions()).toEqual({ [newerPrevious]: 'new', [previous]: 'old' })
+    follow(stderr)
+    expect(versions()).toEqual({ [app]: 'new', [previous]: 'old' })
+  })
+
+  it('keeps the one that opened through a next one that does not, and a failure after that', () => {
+    const { stderr } = install({ fail: opening })
+    expect(stderr).toContain(`${applications}/${newerPrevious}`)
+    expect(versions()).toEqual({ [app]: 'newer', [newerPrevious]: 'new', [previous]: 'old' })
+
+    publish({}, 'newest')
+    expect(install({ fail: intoPlace }).status).toBe(1)
+    expect(versions()).toEqual({ [app]: 'new', [previous]: 'old', [unopened]: 'newer' })
+  })
+
+  it('leaves only the next one when it opens', () => {
+    expect(install().status).toBe(0)
+    expect(installed()).toEqual([app])
+    expect(version()).toBe('newer')
+  })
+
+  it('says which one is left when it still cannot be removed', () => {
+    const { stderr } = install({ fail: discard })
+    expect(stderr).toContain('installed and opened')
+    expect(stderr).toContain(`${applications}/${previous}`)
+  })
+
+  it.each([
+    ['the one that opened is moved aside', newerAside, { [app]: 'new', [previous]: 'old' }],
+    ['the next one takes its place', intoPlace, { [app]: 'newer', [newerPrevious]: 'new', [previous]: 'old' }],
+    ['the next one opens', opening, { [app]: 'newer', [newerPrevious]: 'new', [previous]: 'old' }],
+    ['the first of the others is discarded', discard, { [app]: 'newer', [previous]: 'old' }],
+  ])('loses nothing that is needed when killed as %s, and the run after it fails', (_, after, left) => {
+    expect(install({ signal: 'KILL', after }).status).toBeNull()
+
+    expect(install({ fail: intoPlace }).status).toBe(1)
+    expect(versions()).toEqual(left)
+
+    expect(install().status).toBe(0)
+    expect(versions()).toEqual({ [app]: 'newer' })
+  })
+})
+
+describe('after a new version that did not open', () => {
+  beforeEach(() => {
+    alreadyInstalled()
+    install({ fail: opening })
+    expect(versions()).toEqual({ [app]: 'new', [previous]: 'old' })
+    publish({}, 'newer')
+  })
+
+  it('still keeps the original when the next ones do not open either', () => {
+    const { status, stderr } = install({ fail: opening })
 
     expect(status).toBe(1)
     expect(stderr).toContain(`${applications}/${previous}`)
-    expect(version()).toBe('newer')
-    expect(version(previous)).toBe('old')
-    expect(installed()).toEqual([app, previous])
+    expect(versions()).toEqual({ [app]: 'newer', [previous]: 'old', [unopened]: 'new' })
+
+    // They do not pile up: only the last one is kept beside the original.
+    publish({}, 'newest')
+    install({ fail: opening })
+    expect(versions()).toEqual({ [app]: 'newest', [previous]: 'old', [unopened]: 'newer' })
+
+    expect(install().status).toBe(0)
+    expect(installed()).toEqual([app])
   })
 
   it('puts the original back when the next one cannot take its place', () => {
@@ -314,8 +408,17 @@ describe('after a new version that did not open', () => {
 
     expect(status).toBe(1)
     expect(stderr).toContain(`is back at ${applications}/${app}`)
-    expect(version()).toBe('old')
-    expect(installed()).toEqual([app])
+    // Kept too, and named, because it may have been opened by hand since.
+    expect(versions()).toEqual({ [app]: 'old', [unopened]: 'new' })
+    expect(stderr).toContain(`${applications}/${unopened}`)
+  })
+
+  it('puts it back itself when it was updated from inside the app since', () => {
+    rmSync(path.join(applications, app), { recursive: true })
+    writeBundle(applications, 'updated')
+
+    expect(install({ fail: intoPlace }).status).toBe(1)
+    expect(versions()).toEqual({ [app]: 'updated', [previous]: 'old' })
   })
 
   it('leaves only the next one when it opens', () => {
@@ -324,28 +427,58 @@ describe('after a new version that did not open', () => {
     expect(installed()).toEqual([app])
   })
 
+  it('leaves only the next one when it opens after another failure', () => {
+    install({ fail: intoPlace })
+    expect(install().status).toBe(0)
+    expect(version()).toBe('newer')
+    expect(installed()).toEqual([app])
+  })
+
   it('keeps both when the one that did not open cannot be moved aside', () => {
     expect(install({ fail: unopenedAside }).status).toBe(1)
-    expect(version()).toBe('new')
-    expect(version(previous)).toBe('old')
-    expect(installed()).toEqual([app, previous])
+    expect(versions()).toEqual({ [app]: 'new', [previous]: 'old' })
   })
 
   it('keeps the original where it is, and says where, when it cannot be put back', () => {
-    const { status, stderr } = install({ fail: new RegExp(`${intoPlace.source}|${back.source}`) })
+    const { status, stderr } = install({ fail: either(intoPlace, back) })
 
     expect(status).toBe(1)
-    expect(stderr).toContain(`mv "${applications}/${previous}" "${applications}/${app}"`)
-    expect(version(previous)).toBe('old')
-    expect(installed()).toEqual([previous])
+    expect(versions()).toEqual({ [previous]: 'old', [unopened]: 'new' })
+    follow(stderr)
+    expect(versions()).toEqual({ [app]: 'old', [unopened]: 'new' })
   })
 
   it.each([
-    ['the one that did not open is moved aside', unopenedAside, { [app]: 'old' }],
-    ['the next one takes its place', intoPlace, { [app]: 'newer', [previous]: 'old' }],
-    ['the next one opens and the original is discarded', discard, { [app]: 'newer' }],
+    ['the one that did not open is moved aside', unopenedAside, { [app]: 'old', [unopened]: 'new' }],
+    ['the next one takes its place', intoPlace, { [app]: 'newer', [previous]: 'old', [unopened]: 'new' }],
+    ['the next one opens and the original is discarded', discard, { [app]: 'newer', [unopened]: 'new' }],
   ])('leaves whole versions when interrupted as %s', (_, after, left) => {
     expect(install({ signal: 'INT', after }).status).toBe(1)
-    expect(Object.fromEntries(installed().map((name) => [name, version(name)]))).toEqual(left)
+    expect(versions()).toEqual(left)
   })
+
+  it('puts the original back when killed as the one that did not open is moved aside', () => {
+    install({ signal: 'KILL', after: unopenedAside })
+    expect(versions()).toEqual({ [previous]: 'old', [unopened]: 'new' })
+
+    expect(install({ fail: /^curl/ }).status).toBe(1)
+    expect(versions()).toEqual({ [app]: 'old', [unopened]: 'new' })
+  })
+})
+
+it('keeps both versions when it could not note that the new one did not open', () => {
+  alreadyInstalled()
+  install({ fail: either(opening, /^ln/) })
+  publish({}, 'newer')
+
+  expect(install({ fail: intoPlace }).status).toBe(1)
+  expect(versions()).toEqual({ [app]: 'new', [previous]: 'old' })
+})
+
+it('puts back a first installation that did not open, when nothing older is kept', () => {
+  install({ fail: opening })
+  publish({}, 'newer')
+
+  expect(install({ fail: intoPlace }).status).toBe(1)
+  expect(versions()).toEqual({ [app]: 'new' })
 })
