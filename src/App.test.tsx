@@ -148,6 +148,41 @@ it.each([
   expect(await journal.tasks()).toMatchObject([{ schedule: { date: saved } }])
 })
 
+/** Opens a task done today, whose project another one starts with. */
+async function openReview() {
+  await add('Kept #acme')
+  const id = await add('[] Review every day #ac')
+  await journal.complete(id, today, null)
+  open()
+  await userEvent.click(await screen.findByRole('button', { name: 'Later (1)' }))
+  await userEvent.click(screen.getByRole('button', { name: /^Review/ }))
+  return within(screen.getByRole('form')).getByRole('status')
+}
+
+it('says when a repeating task is due next though its project could be finished', async () => {
+  const said = await openReview()
+  await userEvent.click(field('Date'))
+  set('Date', today)
+  expect(document.activeElement).toBe(field('Date'))
+  expect(within(said).getByText('Tomorrow, every day')).toBeTruthy()
+  await save()
+  await waitFor(() => expect(screen.queryByRole('form')).toBeNull())
+  expect(await journal.tasks()).toMatchObject([{ project: 'ac', schedule: { date: shiftDay(today, 1) } }])
+  expect(section('Done').getByText('Review')).toBeTruthy()
+})
+
+it('says when a task is due while Tab finishes its project', async () => {
+  const said = await openReview()
+  expect(document.activeElement).toBe(field('Task'))
+  expect(said.textContent).toBe('Tomorrow, every day · Tab for #acme')
+  await userEvent.tab()
+  expect(document.activeElement).toBe(field('Task'))
+  expect((field('Task') as HTMLInputElement).value).toBe('Review #acme ')
+  expect(said.textContent).toBe('Tomorrow, every day')
+  await save()
+  await waitFor(async () => expect(await journal.tasks()).toMatchObject([{ project: 'acme' }]))
+})
+
 it('says a stopped task starts again after the last day it was done', async () => {
   const id = await add('[] Review every day')
   await journal.complete(id, today, null)
