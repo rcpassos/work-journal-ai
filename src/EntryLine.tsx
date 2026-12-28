@@ -12,6 +12,17 @@ const SETTLE_MS = 400
 /** Stop waiting for someone who never started talking. */
 const SILENCE_MS = 20_000
 
+/** What browsers call any key that an input method took. */
+const COMPOSING_KEY = 229
+/** An accent, or little more, is all that can be composed by hand in that time. */
+const COMPOSED_BY_HAND = 3
+
+/** Whether a key can change the text. Of the shortcuts, only paste, cut and undo do. */
+const writes = ({ key, metaKey, ctrlKey }: React.KeyboardEvent) =>
+  key === 'Backspace' ||
+  key === 'Delete' ||
+  (metaKey || ctrlKey ? /^[vxz]$/i.test(key) : key.length === 1)
+
 /**
  * WebKit tells macOS which field has focus only when it next paints. Dictation
  * started before that finds no field and gives up, though macOS says it started.
@@ -81,7 +92,7 @@ export function EntryLine({
   const input = useRef<HTMLInputElement>(null)
   /** Changes when a session starts or ends, so that a late start can tell it is over. */
   const session = useRef(0)
-  /** Whether a key is down that can change the text. Dictation presses none. */
+  /** Whether a key is down that has yet to change the text. Dictation presses none. */
   const typing = useRef(false)
   const entry = read(listening ? { text, spokenAt: new Date() } : draft)
 
@@ -179,13 +190,18 @@ export function EntryLine({
           className="min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-soft"
           value={text}
           onChange={(event) => {
+            const { isComposing, data } = event.nativeEvent as InputEvent
+            // WebKit tells of the key of an accent only after what it wrote.
+            const accent = isComposing && (data ?? '').length <= COMPOSED_BY_HAND
             // The last words of a cancelled session. React puts the text back.
-            if (speech === 'cancelled' && !typing.current) return
+            if (speech === 'cancelled' && !typing.current && !accent) return
+            // A key writes once, or again by repeating.
+            typing.current = false
             setText(event.target.value)
           }}
           onKeyUp={() => (typing.current = false)}
           onKeyDown={(event) => {
-            typing.current = event.key !== 'Enter' && event.key !== 'Escape'
+            typing.current = event.keyCode !== COMPOSING_KEY && writes(event)
             if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
               if (listening) stopListening('ending')
               else void finish(false)

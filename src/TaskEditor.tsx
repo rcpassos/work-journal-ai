@@ -61,6 +61,7 @@ export function TaskEditor({
   )
   // Saved as asked for, and shown as what that comes to.
   const due = opening(task, schedule).schedule
+  const finish = suggestion(title, projects)
 
   function changeDate(changed: string) {
     // Weekly on the day it was due moves along with that day.
@@ -220,12 +221,12 @@ export function TaskEditor({
 
       <div className="flex items-center gap-2 pt-1">
         <p role="status" className="min-w-0 flex-1 text-xs text-soft">
-          {suggestion(title, projects) ??
-            (due === null ? (
-              'No date'
-            ) : (
-              <span className="font-medium text-amber-ink">{formatSchedule(due, today)}</span>
-            ))}
+          {due === null ? (
+            'No date'
+          ) : (
+            <span className="font-medium text-amber-ink">{formatSchedule(due, today)}</span>
+          )}
+          {finish !== null && ` · ${finish}`}
         </p>
         <button type="button" className="rounded px-2 py-1 text-soft hover:text-ink" onClick={onCancel}>
           Cancel

@@ -25,6 +25,8 @@ export default function App({ journal, desktop }: { journal: Journal; desktop: D
   const [day, setDay] = useState(today)
   const [term, setTerm] = useState('')
   const [loaded, setLoaded] = useState<Loaded | null>(null)
+  /** The tasks to remind of, which are current even when the rest cannot be read. */
+  const [toRemind, setToRemind] = useState<Task[] | null>(null)
   /** How many reads were asked for. Each new one takes over from the last. */
   const [asked, setAsked] = useState(0)
   /** Why the screen does not show the latest, when it does not. */
@@ -46,7 +48,12 @@ export default function App({ journal, desktop }: { journal: Journal; desktop: D
   // that one is always of the day on screen.
   useEffect(() => {
     let stale = false
-    Promise.all([journal.tasks(), journal.log(day, day), journal.projects()]).then(
+    const readTasks = async () => {
+      const tasks = await journal.tasks()
+      if (!stale) setToRemind(tasks)
+      return tasks
+    }
+    Promise.all([readTasks(), journal.log(day, day), journal.projects()]).then(
       ([tasks, log, projects]) => {
         if (stale) return
         setLoaded({ day, tasks, log, projects })
@@ -162,12 +169,12 @@ export default function App({ journal, desktop }: { journal: Journal; desktop: D
   }, [desktop])
 
   // Only the last request says how it went. The same reminders are not asked for
-  // twice, unless macOS did not take them: then every read of the journal is
+  // twice, unless macOS did not take them: then every read of the tasks is
   // another try.
   const asking = useRef<{ reminders: string } | null>(null)
   useEffect(() => {
-    if (loaded === null) return
-    const reminders = remindersFor(loaded.tasks, new Date())
+    if (toRemind === null) return
+    const reminders = remindersFor(toRemind, new Date())
     const request = { reminders: JSON.stringify(reminders) }
     if (asking.current?.reminders === request.reminders) return
     asking.current = request
@@ -181,7 +188,7 @@ export default function App({ journal, desktop }: { journal: Journal; desktop: D
       (allowed) => answer(allowed, null),
       (error: unknown) => answer(true, reason(error)),
     )
-  }, [desktop, loaded])
+  }, [desktop, toRemind])
 
   // Speaking from another app shows the entry for a moment and goes back there,
   // unless the window is being used by then.
@@ -282,6 +289,7 @@ export default function App({ journal, desktop }: { journal: Journal; desktop: D
       onComplete={() =>
         run(() => journal.complete(task.id, task.schedule?.date ?? null, task.schedule?.time ?? null))
       }
+      onPostpone={() => run(() => journal.postpone(task.id))}
       onEdit={(change) => run(() => journal.editTask(task.id, change))}
       onRemove={() => run(() => journal.remove('task', task.id))}
     />
