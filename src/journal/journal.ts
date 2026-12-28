@@ -34,6 +34,12 @@ export interface Task extends Standing {
 /** All of a task that can be changed. */
 export type TaskChange = Omit<Task, 'id' | 'anchor' | 'lastDone'>
 
+/**
+ * What came of changing a task. It is refused when the task is no longer to do,
+ * or with what is stored where that is newer than what was being changed.
+ */
+export type EditOutcome = 'saved' | 'completed' | 'deleted' | Partial<Task>
+
 /** Something done: a note, or a task on the day it was ticked off. */
 export interface LogItem {
   kind: 'note' | 'task'
@@ -225,24 +231,47 @@ export function createJournal(database: Database, now: () => Date = () => new Da
       ])
     }),
 
-    editTask: inTurn(async (id: string, change: TaskChange): Promise<void> => {
-      const row = await readTask(id)
-      if (row === undefined || row.completed_at !== null) return
-      const before = toTask(row)
-      const statements: Statement[] = [
-        {
-          sql: 'UPDATE tasks SET description = ?, details = ? WHERE id = ?',
-          params: [joinProject(change), change.details, id],
-        },
-      ]
+    /**
+     * Changes the fields it is given and leaves the rest as stored. `from` is
+     * the task they were changed from, which may be older than what is stored:
+     * nothing is saved over a newer value of the same field.
+     */
+    editTask: inTurn(
+      async (id: string, change: Partial<TaskChange>, from: TaskChange): Promise<EditOutcome> => {
+        const row = await readTask(id)
+        if (row === undefined) return 'deleted'
+        if (row.completed_at !== null) return 'completed'
+        const before = toTask(row)
+        const after = { ...before, ...change }
 
-      if (!sameSchedule(before.schedule, change.schedule)) {
-        const { schedule, anchor } = opening(before, change.schedule)
-        statements.push(...reschedule(id, schedule, anchor))
-      }
+        const since = changes(from, before)
+        const newer: Partial<Task> = Object.fromEntries(
+          Object.entries(changes(after, before)).filter(([field]) => field in since),
+        )
+        // They share a line, and new words beside an older project, or none, can
+        // read as another project.
+        if (splitProject(joinProject(after)).text !== after.text) {
+          Object.assign(newer, { text: before.text, project: before.project })
+        }
+        if ('schedule' in newer) {
+          Object.assign(newer, { anchor: before.anchor, lastDone: before.lastDone })
+        }
+        if (Object.keys(newer).length > 0) return newer
 
-      await database.write(statements)
-    }),
+        const statements: Statement[] = [
+          {
+            sql: 'UPDATE tasks SET description = ?, details = ? WHERE id = ?',
+            params: [joinProject(after), after.details, id],
+          },
+        ]
+        if (!sameSchedule(before.schedule, after.schedule)) {
+          const { schedule, anchor } = opening(before, after.schedule)
+          statements.push(...reschedule(id, schedule, anchor))
+        }
+        await database.write(statements)
+        return 'saved'
+      },
+    ),
 
     /**
      * Puts a task off to tomorrow, if it can still wait: the row that asks may
@@ -358,6 +387,16 @@ export function createJournal(database: Database, now: () => Date = () => new Da
       ])
     }),
   }
+}
+
+/** The fields that differ from one version of a task to another, as the other has them. */
+export function changes(from: TaskChange, to: TaskChange): Partial<TaskChange> {
+  const fields = ['text', 'project', 'details', 'schedule'] as const
+  return Object.fromEntries(
+    fields
+      .filter((field) => JSON.stringify(from[field]) !== JSON.stringify(to[field]))
+      .map((field) => [field, to[field]]),
+  )
 }
 
 /** The tasks macOS should remind about: due at a time that is still to come. */

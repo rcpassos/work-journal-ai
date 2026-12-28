@@ -1,8 +1,8 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Check, ListTodo, Moon, Trash2 } from 'lucide-react'
 import { EditLine } from './EntryLine'
 import { joinProject, parseEntry, type Entry } from './journal/entry'
-import type { LogItem, Task, TaskChange } from './journal/journal'
+import type { EditOutcome, LogItem, Task, TaskChange } from './journal/journal'
 import { canWait, formatSchedule } from './journal/schedule'
 import { TaskEditor } from './TaskEditor'
 
@@ -11,6 +11,7 @@ export function TaskRow({
   today,
   projects,
   added,
+  onHold,
   onComplete,
   onPostpone,
   onEdit,
@@ -20,27 +21,35 @@ export function TaskRow({
   today: string
   projects: string[]
   added: boolean
+  /** Keeps this row in its place, whatever is read, until what it answers with is called. */
+  onHold: (task: Task) => () => void
   onComplete: () => void
   onPostpone: () => void
-  /** Answers whether it was saved. */
-  onEdit: (change: TaskChange) => Promise<boolean>
+  /** Answers what came of it, or null when it failed. */
+  onEdit: (change: Partial<TaskChange>, from: Task) => Promise<EditOutcome | null>
   onRemove: () => void
 }) {
-  const [editing, setEditing] = useState(false)
+  /** The task as it was when its editor opened, for as long as that is open. */
+  const [opened, setOpened] = useState<Task | null>(null)
   const { schedule } = task
   const overdue = schedule !== null && schedule.date < today
 
-  if (editing) {
+  // A task completed or moved meanwhile would take what is being typed with it.
+  useEffect(() => (opened === null ? undefined : onHold(opened)), [opened, onHold])
+
+  if (opened !== null) {
     return (
       <li className="-mx-2 my-1 rounded-md bg-raised p-3">
         <TaskEditor
-          task={task}
+          task={opened}
           projects={projects}
-          onSave={async (change) => {
+          onSave={async (change, from) => {
+            const outcome = await onEdit(change, from)
             // Stays open when it could not be saved, with everything typed.
-            if (await onEdit(change)) setEditing(false)
+            if (outcome === 'saved') setOpened(null)
+            return outcome
           }}
-          onCancel={() => setEditing(false)}
+          onCancel={() => setOpened(null)}
         />
       </li>
     )
@@ -56,7 +65,7 @@ export function TaskRow({
           <span className={overdue ? 'text-danger' : ''}>{formatSchedule(schedule, today)}</span>
         )
       }
-      onEdit={() => setEditing(true)}
+      onEdit={() => setOpened(task)}
       onRemove={onRemove}
       actions={
         canWait(schedule, today) && (

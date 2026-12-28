@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Plus, X, type LucideIcon } from 'lucide-react'
 import { dayOf, weekdayOf } from './journal/days'
 import { joinProject, splitProject } from './journal/entry'
-import type { Task, TaskChange } from './journal/journal'
+import { changes, type EditOutcome, type Task, type TaskChange } from './journal/journal'
 import { formatSchedule, opening, settle, type RepeatUnit } from './journal/schedule'
 import { completeProject, suggestion } from './projects'
 
@@ -19,7 +19,8 @@ export function TaskEditor({
 }: {
   task: Task
   projects: string[]
-  onSave: (change: TaskChange) => void
+  /** Takes what was changed, and from what. Answers what came of it, or null when it failed. */
+  onSave: (change: Partial<TaskChange>, from: Task) => Promise<EditOutcome | null>
   onCancel: () => void
 }) {
   const now = new Date()
@@ -32,6 +33,9 @@ export function TaskEditor({
   const [unit, setUnit] = useState<RepeatUnit | ''>(task.schedule?.repeat?.unit ?? '')
   const [interval, setInterval] = useState(String(task.schedule?.repeat?.interval ?? 1))
   const [weekdays, setWeekdays] = useState(task.schedule?.repeat?.weekdays ?? [])
+  const [outcome, setOutcome] = useState<EditOutcome | null>(null)
+  /** What is stored where that is newer than what was opened, once that is known. */
+  const newer = typeof outcome === 'object' ? outcome : null
 
   // Save stays in sight, also when more fields push it down.
   const dated = date !== null
@@ -40,7 +44,7 @@ export function TaskEditor({
   useEffect(() => {
     // In braces: newer browsers return a promise, which React would call to clean up.
     form.current?.scrollIntoView({ block: 'nearest' })
-  }, [unit, dated, timed])
+  }, [unit, dated, timed, outcome])
 
   const said = splitProject(title.replace(/\s+/g, ' ').trim())
   const schedule = settle(
@@ -59,9 +63,20 @@ export function TaskEditor({
     },
     now,
   )
+  const typed: TaskChange = { ...said, details: details.trim() || null, schedule }
+  // Not the task itself: an older version may have stored what these fields
+  // tidy up, and that alone changes nothing.
+  const [untouched] = useState(typed)
   // Saved as asked for, and shown as what that comes to.
-  const due = opening(task, schedule).schedule
+  const due = opening({ ...task, ...newer }, schedule).schedule
   const finish = suggestion(title, projects)
+
+  /** Saves over nothing newer than what was opened, except for what is `seen`. */
+  async function save(seen: Partial<Task> | null) {
+    if (said.text === '') return
+    const outcome = await onSave(changes({ ...untouched, ...seen }, typed), { ...task, ...seen })
+    setOutcome(typeof outcome === 'object' && outcome !== null ? { ...seen, ...outcome } : outcome)
+  }
 
   function changeDate(changed: string) {
     // Weekly on the day it was due moves along with that day.
@@ -90,7 +105,7 @@ export function TaskEditor({
       className="scroll-mb-5 space-y-2"
       onSubmit={(event) => {
         event.preventDefault()
-        if (said.text !== '') onSave({ ...said, details: details.trim() || null, schedule })
+        void save(null)
       }}
       onKeyDown={(event) => {
         if (event.key === 'Enter' && event.metaKey) {
@@ -219,6 +234,49 @@ export function TaskEditor({
         </div>
       )}
 
+      {outcome !== null && outcome !== 'saved' && (
+        <div role="alert" className="space-y-1 text-xs">
+          {outcome === 'completed' && (
+            <p>
+              Not saved: this task was completed in the meantime. Put it back to do under Done, then
+              save again.
+            </p>
+          )}
+          {outcome === 'deleted' && (
+            <p>
+              Not saved: this task was deleted in the meantime. Copy what you want to keep into a new
+              entry, then cancel.
+            </p>
+          )}
+          {newer !== null && (
+            <>
+              <p>Not saved: this task was changed in the meantime. It now has:</p>
+              <dl className="max-h-40 overflow-y-auto select-text">
+                {stored(newer, today).map(([name, value]) => (
+                  <div key={name} className="flex gap-2">
+                    <dt className="w-16 shrink-0 text-soft">{name}</dt>
+                    <dd className="min-w-0 flex-1 break-words whitespace-pre-wrap">{value ?? 'None'}</dd>
+                  </div>
+                ))}
+              </dl>
+              <p>
+                <button
+                  type="button"
+                  disabled={said.text === ''}
+                  className="mr-1 rounded border border-line px-2 py-0.5 font-medium hover:border-amber disabled:opacity-50"
+                  onClick={() => {
+                    if (form.current!.reportValidity()) void save(newer)
+                  }}
+                >
+                  Use mine
+                </button>
+                to replace that with what is in the fields above, or cancel to keep it.
+              </p>
+            </>
+          )}
+        </div>
+      )}
+
       <div className="flex items-center gap-2 pt-1">
         <p role="status" className="min-w-0 flex-1 text-xs text-soft">
           {due === null ? (
@@ -240,6 +298,17 @@ export function TaskEditor({
       </div>
     </form>
   )
+}
+
+/** What is stored in the fields that hold something newer, by the names they have on screen. */
+function stored({ text, project, details, schedule }: Partial<Task>, today: string) {
+  const fields: [string, string | null | undefined][] = [
+    ['Task', text],
+    ['Project', project && `#${project}`],
+    ['Description', details],
+    ['Due', schedule && formatSchedule(schedule, today)],
+  ]
+  return fields.filter(([, value]) => value !== undefined)
 }
 
 function Fields({ label, children }: { label: string; children: React.ReactNode }) {
