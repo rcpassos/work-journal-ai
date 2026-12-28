@@ -1759,6 +1759,62 @@ it('says what came of the second save when the first is refused', async () => {
   expect(await journal.tasks()).toMatchObject([{ details: 'Include reference 314' }])
 })
 
+it('stays open when what is typed goes back to what was saved before the latest save', async () => {
+  const { release } = await openWithSlowWrite()
+  await describeTask('Plan')
+  await userEvent.type(field('Description'), 's')
+  await save()
+  await userEvent.type(field('Description'), '{Backspace}')
+  await release()
+  await waitFor(async () => expect(await journal.tasks()).toMatchObject([{ details: 'Plans' }]))
+  await comeBack()
+  expect(holds('Description')).toBe('Plan')
+  await save()
+  await closed()
+  expect(await journal.tasks()).toMatchObject([{ details: 'Plan' }])
+})
+
+describe('a repeating task given a day that is already done', () => {
+  const tomorrow = shiftDay(today, 1)
+  const due = (time: string) => ({ date: tomorrow, time, repeat: { unit: 'day' } })
+
+  /** Saves 14:00 on that day, which the journal moves on, and types 16:00 before the answer. */
+  async function saveThenType() {
+    const id = await add('[] Water plants today every day')
+    await journal.complete(id, today, null)
+    open()
+    await userEvent.click(await screen.findByRole('button', { name: 'Later (1)' }))
+    await openTask(/^Water plants/)
+    const answer = holdAnswer()
+    set('Date', today)
+    await userEvent.click(screen.getByRole('button', { name: 'Add time' }))
+    set('Time', '14:00')
+    await save()
+    set('Time', '16:00')
+    await answer()
+    await waitFor(async () => expect(await journal.tasks()).toMatchObject([{ schedule: due('14:00') }]))
+    return id
+  }
+
+  it('is saved again without a conflict with its own previous save', async () => {
+    await saveThenType()
+    await save()
+    await closed()
+    expect(await journal.tasks()).toMatchObject([{ schedule: due('16:00') }])
+  })
+
+  it('still asks before that replaces what something else stored in between', async () => {
+    const id = await saveThenType()
+    await changeTask(id, { schedule: { date: tomorrow, time: '15:00', repeat: null } })
+    await save()
+    expect((await refused()).textContent).toContain('DueTomorrow 15:00')
+    expect(await journal.tasks()).toMatchObject([{ schedule: { time: '15:00' } }])
+    await userEvent.click(screen.getByRole('button', { name: 'Use mine' }))
+    await closed()
+    expect(await journal.tasks()).toMatchObject([{ schedule: { time: '16:00' } }])
+  })
+})
+
 it('closes on a double click on Save, also when a repeat starts later than asked', async () => {
   const { id, release } = await openWithSlowWrite('Send invoice 2030-01-07 every mon') // a Monday
   await userEvent.click(await screen.findByRole('button', { name: 'Later (1)' }))
