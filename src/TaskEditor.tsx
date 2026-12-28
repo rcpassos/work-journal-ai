@@ -34,9 +34,9 @@ export function TaskEditor({
   const [unit, setUnit] = useState<RepeatUnit | ''>(task.schedule?.repeat?.unit ?? '')
   const [interval, setInterval] = useState(String(task.schedule?.repeat?.interval ?? 1))
   const [weekdays, setWeekdays] = useState(task.schedule?.repeat?.weekdays ?? [])
-  const [outcome, setOutcome] = useState<EditOutcome | null>(null)
+  const [refused, setRefused] = useState<Exclude<EditOutcome, { saved: unknown }> | null>(null)
   /** What is stored where that is newer than what was opened, once that is known. */
-  const newer = typeof outcome === 'object' ? outcome : null
+  const newer = typeof refused === 'object' ? (refused?.newer ?? null) : null
 
   // Save stays in sight, also when more fields push it down.
   const dated = date !== null
@@ -45,7 +45,7 @@ export function TaskEditor({
   useEffect(() => {
     // In braces: newer browsers return a promise, which React would call to clean up.
     form.current?.scrollIntoView({ block: 'nearest' })
-  }, [unit, dated, timed, outcome])
+  }, [unit, dated, timed, refused])
 
   const said = splitProject(title.replace(/\s+/g, ' ').trim())
   const schedule = settle(
@@ -77,8 +77,12 @@ export function TaskEditor({
   useEffect(() => {
     latest.current = typed
   })
-  /** What this editor has saved, which is then what its next save starts from. */
-  const saved = useRef<Partial<Task>>({})
+  /**
+   * What this editor has saved, which is then what its next save starts from:
+   * as typed, to tell what is changed since, and as stored, to tell what
+   * something else changed. A repeat may be stored as due later than asked for.
+   */
+  const saved = useRef<{ typed: Partial<Task>; stored: Partial<Task> }>({ typed: {}, stored: {} })
   const lastSave = useRef(Promise.resolve())
 
   /**
@@ -88,17 +92,27 @@ export function TaskEditor({
   function save(seen: Partial<Task> | null) {
     if (said.text === '') return
     const known = saved.current
-    lastSave.current = lastSave.current.then(async () => {
+    const thisSave = lastSave.current.then(async () => {
       // What was seen is out of date once a save made since is done.
       const still = saved.current === known ? seen : null
-      const over = { ...saved.current, ...still }
-      const change = changes({ ...untouched, ...over }, typed)
-      const outcome = await onSave(change, { ...task, ...over })
-      setOutcome(typeof outcome === 'object' && outcome !== null ? { ...still, ...outcome } : outcome)
-      if (outcome !== 'saved') return
-      saved.current = { ...over, ...change }
-      if (Object.keys(changes(typed, latest.current)).length === 0) onClose()
+      const before = {
+        typed: { ...saved.current.typed, ...still },
+        stored: { ...saved.current.stored, ...still },
+      }
+      const change = changes({ ...untouched, ...before.typed }, typed)
+      const outcome = await onSave(change, { ...task, ...before.stored })
+      if (outcome === null || typeof outcome === 'string') return setRefused(outcome)
+      if ('newer' in outcome) return setRefused({ newer: { ...still, ...outcome.newer } })
+      setRefused(null)
+      saved.current = {
+        typed: { ...before.typed, ...change },
+        stored: { ...before.stored, ...outcome.saved },
+      }
+      // A later save has yet to store something else, or to say that it could not.
+      const isLatest = lastSave.current === thisSave
+      if (isLatest && Object.keys(changes(typed, latest.current)).length === 0) onClose()
     })
+    lastSave.current = thisSave
   }
 
   function changeDate(changed: string) {
@@ -257,15 +271,15 @@ export function TaskEditor({
         </div>
       )}
 
-      {outcome !== null && outcome !== 'saved' && (
+      {refused !== null && (
         <div role="alert" className="space-y-1 text-xs">
-          {outcome === 'completed' && (
+          {refused === 'completed' && (
             <p>
               Not saved: this task was completed in the meantime. Put it back to do under Done, then
               save again.
             </p>
           )}
-          {outcome === 'deleted' && (
+          {refused === 'deleted' && (
             <p>
               Not saved: this task was deleted in the meantime. Copy what you want to keep into a new
               entry, then cancel.

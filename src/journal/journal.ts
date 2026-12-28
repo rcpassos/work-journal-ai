@@ -35,10 +35,16 @@ export interface Task extends Standing {
 export type TaskChange = Omit<Task, 'id' | 'anchor' | 'lastDone'>
 
 /**
- * What came of changing a task. It is refused when the task is no longer to do,
- * or with what is stored where that is newer than what was being changed.
+ * What came of changing a task: the changed fields as they are now stored, where
+ * a repeat may be due later than asked for. It is refused when the task is no
+ * longer to do, or with what is stored where that is newer than what was being
+ * changed.
  */
-export type EditOutcome = 'saved' | 'completed' | 'deleted' | Partial<Task>
+export type EditOutcome =
+  | { saved: Partial<TaskChange> }
+  | { newer: Partial<Task> }
+  | 'completed'
+  | 'deleted'
 
 /** What a note says. */
 export type Words = Pick<Entry, 'text' | 'project'>
@@ -291,7 +297,7 @@ export function createJournal(database: Database, now: () => Date = () => new Da
         if ('schedule' in newer) {
           Object.assign(newer, { anchor: before.anchor, lastDone: before.lastDone })
         }
-        if (Object.keys(newer).length > 0) return newer
+        if (Object.keys(newer).length > 0) return { newer }
 
         const statements: Statement[] = [
           {
@@ -299,12 +305,14 @@ export function createJournal(database: Database, now: () => Date = () => new Da
             params: [joinProject(after), after.details, id],
           },
         ]
+        const saved = { ...change }
         if (!sameSchedule(before.schedule, after.schedule)) {
           const { schedule, anchor } = opening(before, after.schedule)
           statements.push(...reschedule(id, schedule, anchor))
+          saved.schedule = schedule
         }
         await database.write(statements)
-        return 'saved'
+        return { saved }
       },
     ),
 
